@@ -25,7 +25,7 @@ import { evalEvidence } from "../connectors/eval-command.ts";
 import { EvalProxy, retryable } from "../eval/proxy.ts";
 import { runEval } from "../eval/runner.ts";
 import type { Harness } from "../harness/harness.ts";
-import { advanceLoop, answerKey, completeHarness, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
+import { advanceLoop, answerKey, completeHarness, disagrees, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
 import { paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
 
@@ -1027,6 +1027,14 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         // The kept grades the eval disagrees with are disputes too, with the notes they were given.
         const artifact = { ...graded, samples: [...graded.samples, ...keptDisputes.map(dispute => dispute.sample)] };
         const grades = [...gradedBy, ...keptDisputes.map(dispute => dispute.grade)];
+        // The person sees where the eval disagreed with them, and why, before it is written again or the run gives up.
+        const byId = new Map(grades.map(grade => [grade.sampleId, grade]));
+        const said = artifact.samples.flatMap(sample => {
+          const grade = byId.get(sample.id);
+          if (!grade || !disagrees(sample, grade)) return [];
+          return [`${sample.caseId} (${sample.model}${sample.id.startsWith("kept:") ? ", graded earlier" : ""}): you said ${grade.verdict === "good" ? "right" : "wrong"}, the eval ${sample.pass ? "passed it" : `failed it${sample.reason ? ` (${sample.reason.slice(0, 200)})` : ""}`}`];
+        });
+        if (said.length) await ctx.step(`disputes${suffix}`, async s => { s.state.notices.push(`In round ${Math.max(1, round)} the eval disagreed with you on ${said.length} answer${said.length === 1 ? "" : "s"}: ${said.join("; ")}.`); });
         if (round >= MAX_ROUNDS) throw new JobStop("done", "not_accepted", `After ${MAX_ROUNDS} rounds of grading, the eval still disagrees with your grades, so it is not accepted and no model is recommended. Run the task again to start over.`, { kind: "rerun" });
         const disputed = disputedCases(artifact, grades);
         const from = { bundle, cases, usable };
