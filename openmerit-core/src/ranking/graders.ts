@@ -119,15 +119,27 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(b as object).length && keys.every(key => deepEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
+/** Text as a field compares it: without case, repeated spacing or a final full stop. */
+const loose = (text: string) => normalize(text, false).replace(/[.]$/, "");
+/** A value as an expected field compares it: text loosely, and a list as a set of its items, whatever their order. */
+const canonical = (value: unknown): unknown => typeof value === "string" ? loose(value)
+  : Array.isArray(value) ? [...new Set(value.map(item => JSON.stringify(canonical(item))))].sort()
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, canonical(item)])) : value;
+
 /**
  * Passes when the output is JSON that the bundle's schema accepts and that matches the case's expected
- * value: every field an expected object names must be equal, other fields may be anything.
+ * value: every field an expected object names must match, other fields may be anything. A field matches
+ * when it is equal, with text compared without case or spacing and lists as sets. With `judge`, a field
+ * that still differs is not failed on its wording: the judge decides whether the answer's value means the
+ * expected one for this input, in the same call that judges the bundle's criteria and guardrails, which
+ * also runs on an answer whose fields all match. Without it, any differing field fails the answer.
  */
-export function jsonSchema(): Grader {
+export function jsonSchema(options: { judge?: JudgeOptions } = {}): Grader {
   const ajv = new Ajv({ strict: false, allErrors: false });
   const compiled = new WeakMap<object, ValidateFunction>();
   return {
-    async grade({ bundle, caseItem, output }) {
+    async grade(input) {
+      const { bundle, caseItem, output } = input;
       if (bundle.output.kind !== "json") throw new Error("jsonSchema needs a bundle whose output is JSON");
       const schema = bundle.output.schema;
       let validate = compiled.get(schema);
@@ -138,14 +150,18 @@ export function jsonSchema(): Grader {
       // A recorded answer is JSON text: the candidate's must equal it, field by field.
       const recorded = isAssistantMessage(caseItem.expected) ? readJson(expectedOf(caseItem) as string) : null;
       const expected = recorded ? (recorded.ok ? recorded.value : undefined) : caseItem.expected;
-      if (expected === undefined) return free(true);
+      const checks = options.judge && checksFor(bundle, "checks").length ? () => judge({ ...options.judge!, only: "checks" }).grade(input) : null;
+      if (expected === undefined) return checks ? checks() : free(true);
       if (expected && typeof expected === "object" && !Array.isArray(expected)) {
         const value = parsed.value;
         if (!value || typeof value !== "object" || Array.isArray(value)) return free(false, "The JSON is not an object.");
-        const wrong = Object.entries(expected).filter(([key, item]) => !deepEqual((value as Record<string, unknown>)[key], item)).map(([key]) => key);
-        return free(!wrong.length, `Wrong ${wrong.length === 1 ? "field" : "fields"} ${wrong.join(", ")}: expected ${wrong.map(key => `${key}=${JSON.stringify((expected as Record<string, unknown>)[key])}`).join(", ")}.`);
+        const differ = Object.entries(expected).filter(([key, item]) => !deepEqual(canonical((value as Record<string, unknown>)[key]), canonical(item)));
+        if (!differ.length) return checks ? checks() : free(true);
+        if (options.judge) return judge({ ...options.judge, only: "checks", reference: Object.fromEntries(differ) }).grade(input);
+        const wrong = differ.map(([key]) => key);
+        return free(false, `Wrong ${wrong.length === 1 ? "field" : "fields"} ${wrong.join(", ")}: expected ${differ.map(([key, item]) => `${key}=${JSON.stringify(item)}`).join(", ")}.`);
       }
-      return free(deepEqual(parsed.value, expected), "The JSON differs from the expected value.");
+      return free(deepEqual(canonical(parsed.value), canonical(expected)), "The JSON differs from the expected value.");
     },
   };
 }
@@ -162,6 +178,11 @@ export interface JudgeOptions {
    * matched, `checks` (criteria and guardrails) after a JSON answer matched its schema and expected fields.
    */
   only?: "guardrails" | "checks";
+  /**
+   * With `checks`: expected fields of a JSON answer that did not match word for word. The judge passes the
+   * answer only when its values for them mean the same for this input, however they are worded or ordered.
+   */
+  reference?: Record<string, unknown>;
   maxTokens?: number;
 }
 
@@ -219,12 +240,12 @@ export class Ungradable extends Error {
 export function judge(options: JudgeOptions): Grader {
   return {
     async grade({ bundle, caseItem, output, toolCalls, transcript, ledger, key, signal }) {
-      const expected = options.only ? undefined : isAssistantMessage(caseItem.expected) ? describeAnswer(contentText(caseItem.expected.content), toolCallsOf(caseItem.expected)) : caseItem.expected;
+      const expected = options.reference ?? (options.only ? undefined : isAssistantMessage(caseItem.expected) ? describeAnswer(contentText(caseItem.expected.content), toolCallsOf(caseItem.expected)) : caseItem.expected);
       const input = caseItem.origin === "trace" ? caseItem.input.messages ?? "" : JSON.stringify(caseItem.input, null, 2);
       const checks = checksFor(bundle, options.only);
       const prompt = [
         `Task: ${bundle.task}`,
-        `Rubric: ${options.only === "guardrails" ? "The answer breaks none of the checks below." : options.only === "checks" ? "The answer passes every check below." : options.rubric ?? rubricFor(bundle)}`,
+        `Rubric: ${options.only === "guardrails" ? "The answer breaks none of the checks below." : options.reference ? "Each field of the answer that the reference answer names means the same as the reference's value for this input, however it is worded, ordered or capitalized, and the answer passes every check below." : options.only === "checks" ? "The answer passes every check below." : options.rubric ?? rubricFor(bundle)}`,
         ...(checks.length ? [`Checks:\n${checks.map(check => `${check.id}. ${check.text}`).join("\n")}`] : []),
         `Input:\n${input}`,
         ...(expected === undefined ? [] : [`Reference answer:\n${typeof expected === "string" ? expected : JSON.stringify(expected)}`]),
@@ -232,7 +253,7 @@ export function judge(options: JudgeOptions): Grader {
       ].join("\n\n");
       const answer = await options.client.complete({
         endpoint: options.endpoint, model: options.model, system: JUDGE_SYSTEM, messages: [{ role: "user", content: prompt }], maxTokens: options.maxTokens ?? 2048,
-      }, { ledger, key: `${key}/judge${options.only ? `-${options.only}` : ""}`, ...(signal ? { signal } : {}) });
+      }, { ledger, key: `${key}/judge${options.reference ? "-fields" : options.only ? `-${options.only}` : ""}`, ...(signal ? { signal } : {}) });
       // The judge's provider refused the case itself, as it does for some guardrail cases: asking again gets the same refusal.
       if (!answer.ok && /content_filter/i.test(answer.error ?? "")) throw new Ungradable(`The judge ${options.model}'s provider refused to grade case ${caseItem.id} (content filter)`);
       const verdict = answer.ok ? readVerdict(answer.text, checks) : null;
@@ -390,7 +411,7 @@ export function flow(output: Grader): Grader {
 }
 
 const outputGrader = (bundle: TaskBundle, judgeOptions?: JudgeOptions): Grader =>
-  bundle.output.kind === "label" ? labelMatch() : bundle.output.kind === "json" ? jsonSchema() : judgeOptions ? judge(judgeOptions) : exactMatch();
+  bundle.output.kind === "label" ? labelMatch() : bundle.output.kind === "json" ? jsonSchema(judgeOptions ? { judge: judgeOptions } : {}) : judgeOptions ? judge(judgeOptions) : exactMatch();
 
 /**
  * `first`, then, when it passes, the judge on the bundle's checks: a right label can still break a guardrail, and
@@ -413,13 +434,13 @@ const thenChecks = (first: Grader, judgeOptions: JudgeOptions, only: NonNullable
  */
 const judgedChecks = (bundle: TaskBundle) => checksFor(bundle, bundle.output.kind === "json" ? "checks" : "guardrails");
 
-/** Whether `graderFor` asks a judge on this bundle: always for text, else when its output has checks to judge. */
-export const needsJudge = (bundle: TaskBundle): boolean => bundle.output.kind === "text" || judgedChecks(bundle).length > 0;
+/** Whether `graderFor` asks a judge on this bundle: always for text and JSON (whose differing fields it judges), else when a label has guardrails to judge. */
+export const needsJudge = (bundle: TaskBundle): boolean => bundle.output.kind !== "label" || judgedChecks(bundle).length > 0;
 
 export function graderFor(bundle: TaskBundle, options: { judge?: JudgeOptions } = {}): Grader {
   const base = outputGrader(bundle, options.judge);
-  const only = bundle.output.kind === "json" ? "checks" : "guardrails";
-  const output = options.judge && bundle.output.kind !== "text" && judgedChecks(bundle).length ? thenChecks(base, options.judge, only) : base;
+  // A JSON answer's grader judges its checks itself, with any fields that differ, in one call.
+  const output = options.judge && bundle.output.kind === "label" && judgedChecks(bundle).length ? thenChecks(base, options.judge, "guardrails") : base;
   const trace = parity({ text: output });
   // Trace cases are graded by parity with what they recorded, other cases by the output's grader.
   return { grade: input => (input.caseItem.origin === "trace" ? trace : output).grade(input) };
