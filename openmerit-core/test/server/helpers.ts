@@ -260,7 +260,7 @@ export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, 
  */
 export function personGrade(detail: string, truth: Record<string, string> = QUEUES): "good" | "bad" {
   const input = /Input:\n([^]*?)\nAnswer:/.exec(detail)?.[1] ?? "";
-  const answer = /Answer:\n([^]*?)(?:\nTool calls: |$)/.exec(detail)?.[1]?.trim() ?? "";
+  const answer = /Answer:\n([^]*?)(?:\nTool calls: |\nYou said: |$)/.exec(detail)?.[1]?.trim() ?? "";
   const ticket = Object.keys(truth).find(item => input.includes(item));
   return ticket && answer === truth[ticket] ? "good" : "bad";
 }
