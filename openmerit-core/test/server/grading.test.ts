@@ -302,6 +302,13 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
     const grades = Object.fromEntries(questions.map(question => [question.id, question === mine ? "bad: the queue should name the product area" : personGrade(question.detail)]));
     const sent = await agent.api(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: grades }) });
     assert.equal(sent.status, 200);
+    // Where the eval disagrees, the person sees its verdict and reason once and decides: here they keep their grade.
+    const recheck = await waitFor(result, value => value.data.phase === "grading" && (value.data.questions as { id: string }[]).some(question => question.id.includes("_r1_check_")));
+    const rechecked = recheck.data.questions as { id: string; detail: string }[];
+    const onMine = rechecked.find(question => question.detail.startsWith(mine.detail.split("\n")[0]!) && question.detail.includes("You said: Wrong answer (the queue should name the product area)."));
+    assert.ok(onMine && /\nThe eval says: Right answer$/.test(onMine.detail), JSON.stringify(rechecked.map(question => question.detail.split("\n").slice(-2))));
+    const keptGrade = await agent.api(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: Object.fromEntries(rechecked.map(question => [question.id, question === onMine ? "bad" : personGrade(question.detail)])) }) });
+    assert.equal(keptGrade.status, 200);
 
     // Round 2's trial runs on the eval written again from that grade, against its checks, since the current model's own answer looked wrong.
     const again = await waitFor(result, value => value.data.phase === "grading" && (value.data.questions as { id: string }[])[0]!.id.includes("_r2_"), 120_000);

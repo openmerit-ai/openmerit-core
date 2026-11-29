@@ -26,7 +26,7 @@ import { EvalProxy, retryable } from "../eval/proxy.ts";
 import { runEval } from "../eval/runner.ts";
 import type { GeneratedEval } from "../eval/generated.ts";
 import type { Harness } from "../harness/harness.ts";
-import { advanceLoop, answerKey, completeHarness, disagrees, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
+import { advanceLoop, answerKey, completeHarness, disagrees, recheckQuestions, type GradeQuestion, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
 import { paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
 
@@ -796,7 +796,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       if (written.reopens !== undefined && !grade) throw new JobStop("stopped", null, `The task changed since eval version ${written.reopens} was accepted, and this run cannot grade its draft. Review and accept the draft in the app.`,
         { kind: "open", label: "Review eval", path: `/tasks/?task=${encodeURIComponent(taskId)}&tab=eval` });
       /** A kept grade the eval disagrees with, as the judge grades its answer again: as a sample and its grade, for feedbackOf. */
-      type KeptDispute = { sample: Sample; grade: SampleGrade };
+      type KeptDispute = { sample: Sample; grade: SampleGrade; kept: EvalGrade };
       const caseKeyOf = (caseId: string) => { const item = usable.find(each => each.id === caseId); return item ? caseKey(item.input) : null; };
       const gradeKey = (key: string, model: string, answer: Pick<Sample, "output" | "toolCalls">) => JSON.stringify([key, model, answerKey(answer)]);
       const sampleKey = (sample: Sample) => { const key = caseKeyOf(sample.caseId); return key ? gradeKey(key, sample.model, sample) : null; };
@@ -836,7 +836,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
               const sampleId = `kept:${caseItem.id}:${kept.model}:${index}`;
               disputes.push({
                 sample: { id: sampleId, caseId: caseItem.id, kind: kinds[caseItem.id] ?? "case", model: kept.model, role: kept.role, input: show(caseItem.input), output: kept.output, toolCalls: kept.toolCalls, pass: verdict.pass, failedChecks: [], ...(verdict.reason ? { reason: redact(verdict.reason) } : {}) },
-                grade: { sampleId, verdict: kept.verdict, ...(kept.note ? { note: kept.note } : {}) },
+                grade: { sampleId, verdict: kept.verdict, ...(kept.note ? { note: kept.note } : {}) }, kept,
               });
             }
             return { known, disputes };
@@ -993,9 +993,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       let loop: LoopState = redo ? { ...startLoop(written.version ?? 1, acceptedBar, true), round: 0, status: "regenerating" } : startLoop(1, acceptedBar, true);
       let widened = acceptedBar === "criteria";
       /** Asks a person to grade the loop's samples, and returns their grades, in the samples' order, and who sent them. */
-      const askGrades = async (suffix: string) => {
-        const samples = loop.artifact!.samples;
-        const questions = gradeQuestions(bundle.task, loop);
+      const askGrades = async (suffix: string, samples: readonly Sample[] = loop.artifact!.samples, questions: GradeQuestion[] = gradeQuestions(bundle.task, loop)) => {
         const graded = await ctx.loop({
           name: `grade${suffix}`, state: { grades: {} as Record<string, Omit<SampleGrade, "sampleId">>, by: null as string | null },
           run: async (step, got) => {
@@ -1024,6 +1022,36 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           },
         });
         return { grades: questions.map((question, index): SampleGrade => ({ sampleId: samples[index]!.id, ...graded.grades[question.id]! })), by: graded.by };
+      };
+      /**
+       * The eval's reason, once: every answer of the round, and every kept grade, the person and the eval disagree on is asked again
+       * with the eval's verdict and reason. A grade changed to agree with the eval settles it (a kept one is saved changed); a grade
+       * kept stays a disagreement. Returns the round's grades as they now stand.
+       */
+      const recheck = async (samples: readonly Sample[], grades: SampleGrade[], suffix: string) => {
+        const items = [
+          ...samples.flatMap((sample, index) => (disagrees(sample, grades[index]!) ? [{ sample, grade: grades[index]!, index }] : [])),
+          ...keptDisputes.map(dispute => ({ sample: dispute.sample, grade: dispute.grade, index: -1 })),
+        ];
+        if (!items.length) return grades;
+        const asked = await askGrades(`${suffix}-check`, items.map(item => item.sample), recheckQuestions(bundle.task, loop.round, items));
+        const next = [...grades], changed: EvalGrade[] = [];
+        let settled = 0;
+        for (const [at, item] of items.entries()) {
+          const answer = asked.grades[at]!, note = answer.note ?? item.grade.note;
+          if (!disagrees(item.sample, answer)) settled++;
+          if (item.index >= 0) next[item.index] = { ...next[item.index]!, verdict: answer.verdict, ...(note ? { note } : {}) };
+          else if (!disagrees(item.sample, answer)) {
+            const dispute = keptDisputes.find(each => each.sample.id === item.sample.id)!;
+            changed.push({ ...dispute.kept, verdict: answer.verdict, ...(note ? { note } : {}), by: asked.by ?? dispute.kept.by });
+          }
+        }
+        keptDisputes = keptDisputes.filter(dispute => !changed.some(each => each.caseKey === dispute.kept.caseKey && each.model === dispute.kept.model && answerKey(each) === answerKey(dispute.kept)));
+        await ctx.step(`recheck${suffix}`, async s => {
+          if (changed.length) await host.account(s, s.state.input.accountId).addTaskGrades({ taskId, grades: changed });
+          s.state.notices.push(`You saw the eval's reason on ${items.length} answer${items.length === 1 ? "" : "s"} where it disagreed with you: you changed ${settled} grade${settled === 1 ? "" : "s"} to agree with it and kept ${items.length - settled}.`);
+        });
+        return next;
       };
       /** Writes the eval again from a round's grades: only the cases they dispute change, then the loop runs the trial again. */
       const revise = async (graded: NonNullable<LoopState["artifact"]>, gradedBy: SampleGrade[], round: number, suffix: string) => {
@@ -1135,7 +1163,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           // No answer to grade and none kept: the eval is accepted as a first run's is without grading.
           if (!samples.length && !knownKeys.size) { unsampled = true; break; }
           loop = advanceLoop(loop, { type: "tried", artifact: { samples } });
-          const { grades, by } = samples.length ? await askGrades(suffix) : { grades: [], by: null };
+          const blind = samples.length ? await askGrades(suffix) : { grades: [], by: null };
+          const by = blind.by, grades = await recheck(samples, blind.grades, suffix);
           if (samples.length) await keepGrades(`graded-r${round}`, samples, grades, by);
           const artifact = loop.artifact!;
           loop = advanceLoop(loop, { type: "graded", grades, kept: keptEvent() });
@@ -1157,7 +1186,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         if (!samples.length) break;
         const round = loop.round + 1, suffix = `-r${round}`;
         loop = { ...loop, round, status: "grading", artifact: { round, evalVersion: loop.evalVersion, samples } };
-        const { grades, by } = await askGrades(suffix);
+        const blind = await askGrades(suffix);
+        const by = blind.by, grades = await recheck(samples, blind.grades, suffix);
         await keepGrades(`graded-r${round}`, samples, grades, by);
         const artifact = loop.artifact!;
         loop = advanceLoop(loop, { type: "graded", grades, kept: keptEvent() });

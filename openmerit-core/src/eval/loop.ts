@@ -235,14 +235,35 @@ export function gradeQuestions(task: string, loop: LoopState): GradeQuestion[] {
   return samples.map((sample, index) => ({
     // The round is in the ID: one advance can grade a round, measure the next and ask again, with the same answers.
     id: `grade_${slug(task)}_r${loop.round}_${index + 1}`, kind: "choice", prompt: `${task}, answer ${index + 1} of ${samples.length}: is this answer right?`,
-    detail: [
-      `${sample.model} (${sample.role === "current" ? "your current model" : sample.role === "trial" ? "a cheaper model" : "a candidate"}), ${sample.kind} case ${sample.caseId}${loop.round > 1 ? `, round ${loop.round}` : ""}`,
-      `Input:\n${sample.input}`,
-      `Answer:\n${sample.output || "(no text)"}`,
-      ...(sample.toolCalls.length ? [`Tool calls: ${sample.toolCalls.map(call => `${call.name}(${call.arguments})`).join("; ")}`] : []),
-    ].join("\n"),
+    detail: describeSample(sample, loop.round).join("\n"),
     options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }],
     hint: GRADE_HINT,
+  }));
+}
+
+const describeSample = (sample: Sample, round: number) => [
+  `${sample.model} (${sample.role === "current" ? "your current model" : sample.role === "trial" ? "a cheaper model" : "a candidate"}), ${sample.kind} case ${sample.caseId}${round > 1 ? `, round ${round}` : ""}`,
+  `Input:\n${sample.input}`,
+  `Answer:\n${sample.output || "(no text)"}`,
+  ...(sample.toolCalls.length ? [`Tool calls: ${sample.toolCalls.map(call => `${call.name}(${call.arguments})`).join("; ")}`] : []),
+];
+
+/**
+ * One question per answer a person and the eval disagree on, asked once after the blind grades: the answer again, with
+ * the person's grade and the eval's verdict and reason. Their answer is final: one that now agrees with the eval settles
+ * the answer, and one that still disagrees has the eval written again, as before.
+ */
+export function recheckQuestions(task: string, round: number, items: readonly { sample: Sample; grade: Pick<SampleGrade, "verdict" | "note"> }[]): GradeQuestion[] {
+  return items.map(({ sample, grade }, index) => ({
+    id: `grade_${slug(task)}_r${round}_check_${index + 1}`, kind: "choice",
+    prompt: `${task}, answer ${index + 1} of ${items.length} where the eval disagrees with your grade: is this answer right?`,
+    detail: [
+      ...describeSample(sample, round),
+      `You said: ${grade.verdict === "good" ? "Right answer" : "Wrong answer"}${grade.note ? ` (${grade.note})` : ""}.`,
+      `The eval says: ${sample.pass ? "Right answer" : `Wrong answer${sample.reason ? `. ${sample.reason}` : ""}`}`,
+    ].join("\n"),
+    options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }],
+    hint: `Keep your grade, or change it if the eval's reason is right. ${GRADE_HINT}`,
   }));
 }
 
