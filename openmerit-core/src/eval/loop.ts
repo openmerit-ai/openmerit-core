@@ -257,10 +257,12 @@ export function recheckQuestions(task: string, round: number, items: readonly { 
   return items.map(({ sample, grade }, index) => ({
     id: `grade_${slug(task)}_r${round}_check_${index + 1}`, kind: "choice",
     prompt: `${task}, answer ${index + 1} of ${items.length} where the eval disagrees with your grade: is this answer right?`,
+    // The verdicts come before the input and answer, which can be long: an app that clips the detail still shows why it is asked.
     detail: [
-      ...describeSample(sample, round),
+      describeSample(sample, round)[0]!,
       `You said: ${grade.verdict === "good" ? "Right answer" : "Wrong answer"}${grade.note ? ` (${grade.note})` : ""}.`,
       `The eval says: ${sample.pass ? "Right answer" : `Wrong answer${sample.reason ? `. ${sample.reason}` : ""}`}`,
+      ...describeSample(sample, round).slice(1),
     ].join("\n"),
     options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }],
     hint: `Keep your grade, or change it if the eval's reason is right. ${GRADE_HINT}`,
