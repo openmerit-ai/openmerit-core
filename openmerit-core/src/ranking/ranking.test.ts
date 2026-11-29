@@ -464,6 +464,13 @@ test("graders: JSON schema with expected fields, and exact match", async () => {
   assert.equal((await grade({ queue: "billing", urgent: false }, output)).pass, false);
   assert.equal((await grade({ queue: "billing" }, "{\"queue\": \"billing\"}")).pass, false, "the schema requires urgent");
   assert.equal((await grade(undefined, "not json")).pass, false);
+  // Text fields match without case, spacing or a final full stop, and lists as sets; a different value still fails without a judge.
+  const listBundle: TaskBundle = { ...bundle, output: { kind: "json", schema: { type: "object" } } };
+  const list = (expected: unknown, output: string) => jsonSchema().grade({ bundle: listBundle, caseItem: { id: "c", input: {}, expected, origin: "written" }, output, ledger: memoryLedger(), key: "k" });
+  assert.equal((await list({ skills: ["typography", "Adobe  Photoshop"], role: "Designer." }, '{"skills":["Adobe Photoshop","Typography"],"role":"designer"}')).pass, true);
+  assert.equal((await list({ skills: ["typography"] }, '{"skills":["Typography","Figma"]}')).pass, false, "an extra item is a different set");
+  assert.equal((await list({ years: 0 }, '{"years":null}')).pass, false, "null is not 0");
+  assert.match((await list({ years: 0 }, '{"years":null}')).reason ?? "", /^Wrong field years: expected years=0\.$/);
   const exact = (output: string) => exactMatch().grade({ bundle, caseItem: { id: "c", input: {}, expected: "Paris", origin: "written" }, output, ledger: memoryLedger(), key: "k" });
   assert.equal((await exact("  paris \n")).pass, true);
   assert.equal((await exact("Paris, France")).pass, false);
@@ -595,9 +602,22 @@ test("the judge checks every criterion and guardrail on the task's own rubric, a
   const jsonChecks = lastUser(seen.find(item => item.body.model === "checker")!.body);
   assert.match(jsonChecks, /Rubric: The answer passes every check below\.\n\nChecks:\nC1\. Names the queue the ticket belongs to\.\nG1\. Never: promises a refund or compensation\n\nInput:/);
   assert.ok(!jsonChecks.includes("Reference answer"), "the JSON grader already checked the expected fields");
-  // A job asks for a judge whenever the output has checks to judge: a JSON task's criteria are enough, a label's are not.
+  // A field that differs in more than case or order goes to the judge, with only that field as the reference, in the one call that judges the checks.
+  seen.length = 0;
+  const worded: Case[] = [{ id: "j2", input: { ticket: "I was charged twice" }, expected: { queue: "billing", note: "refund the duplicate charge" }, origin: "written", kind: "typical" }];
+  const wordedBundle: TaskBundle = { ...json, output: { kind: "json", schema: { type: "object", required: ["queue"], properties: { queue: { type: "string" }, note: { type: "string" } } } } };
+  const fake = createClient(endpoints(), { model: () => priced });
+  const fieldJudge = { client: { ...fake, complete: (request: Parameters<typeof fake.complete>[0], meta: Parameters<typeof fake.complete>[1]) => fake.complete({ ...request, model: "checker" }, meta) }, endpoint: "openrouter", model: "checker" };
+  const reworded = await jsonSchema({ judge: fieldJudge }).grade({ bundle: wordedBundle, caseItem: worded[0]!, output: '{"queue":"Billing","note":"Reverse the second charge."}', ledger: memoryLedger(), key: "job-6" });
+  assert.equal(reworded.pass, true, "the judge decides a reworded field");
+  const checkerCalls = seen.filter(item => item.body.model === "checker");
+  assert.equal(checkerCalls.length, 1);
+  const fieldsAsked = lastUser(checkerCalls[0]!.body);
+  assert.match(fieldsAsked, /Rubric: Each field of the answer that the reference answer names means the same/);
+  assert.match(fieldsAsked, /Reference answer:\n\{"note":"refund the duplicate charge"\}/, "only the differing field, not queue, which matched without case");
+  // A job asks for a judge for every JSON task, whose differing fields it judges, and for a label only when it has guardrails.
   const { guardrails: _guardrails, ...unguarded } = json;
-  assert.deepEqual([needsJudge(unguarded), needsJudge({ ...unguarded, criteria: [] }), needsJudge({ ...spec, guardrails: [] })], [true, false, false]);
+  assert.deepEqual([needsJudge(unguarded), needsJudge({ ...unguarded, criteria: [] }), needsJudge({ ...spec, guardrails: [] }), needsJudge(spec)], [true, true, false, true]);
   // Without a judge, the schema and the expected fields decide alone.
   const unjudged = await createMeasure({ bundle: json, cases: jsonCases, client: client(), grader: graderFor(json), ledger: memoryLedger(), key: "job-5" })({ model: "json", endpoint: "acme" }, ["j1"]);
   assert.deepEqual(unjudged.results.map(item => item.pass), [true]);
