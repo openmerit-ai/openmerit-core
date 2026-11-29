@@ -48,19 +48,26 @@ test("revising the eval from one disputed case keeps every other case word for w
   assert.deepEqual(revised.bundle.criteria, ["The queue is the one the ticket's main problem belongs to."]);
 });
 
-test("one disputed case is tolerated and left out, unless it is the current model's answer or another case is disputed too, kept grades included", () => {
+test("one disputed case is tolerated and left out, unless the person graded the current model's answer wrong where the eval passed it, or another case is disputed too, kept grades included", () => {
   const sample = (role: "current" | "trial", caseId: string, pass: boolean) => ({ id: `${role}:${caseId}`, caseId, kind: "typical", model: role === "current" ? "m/current" : "m/cheap", role, input: "", output: "", toolCalls: [], pass, failedChecks: [] });
-  const graded = (samples: ReturnType<typeof sample>[], kept: { caseId: string; current: boolean }[] = []) => {
+  const graded = (samples: ReturnType<typeof sample>[], kept: { caseId: string; current: boolean; verdict: "good" | "bad" }[] = []) => {
     const tried = advanceLoop(startLoop(1, "current", true), { type: "tried", artifact: { samples } });
     // The person grades every answer right: an answer the eval failed is a disagreement.
     return advanceLoop(tried, { type: "graded", grades: samples.map(item => ({ sampleId: item.id, verdict: "good" })), kept });
   };
   const one = graded([sample("current", "w1", true), sample("trial", "w2", false)]);
   assert.deepEqual([one.status, one.disputed], ["accepted", ["w2"]]);
-  assert.equal(graded([sample("current", "w1", false), sample("trial", "w2", true)]).status, "regenerating", "never on the current model's own answer");
+  // The person grades every answer right, so a current-model answer the eval failed is a strict eval: tolerated, and left out.
+  const strict = graded([sample("current", "w1", false), sample("trial", "w2", true)]);
+  assert.deepEqual([strict.status, strict.disputed, strict.bar], ["accepted", ["w1"], "current"]);
+  // A current-model answer the person graded wrong where the eval passed it moves the bar, so it is never tolerated.
+  const tried = advanceLoop(startLoop(1, "current", true), { type: "tried", artifact: { samples: [sample("current", "w1", true)] } });
+  assert.equal(advanceLoop(tried, { type: "graded", grades: [{ sampleId: "current:w1", verdict: "bad" }] }).status, "regenerating");
+  assert.equal(graded([], [{ caseId: "w4", current: true, verdict: "bad" }]).status, "regenerating", "nor as a kept grade");
+  assert.deepEqual(graded([], [{ caseId: "w4", current: true, verdict: "good" }]).disputed, ["w4"]);
   assert.equal(graded([sample("trial", "w2", false), sample("trial", "w3", false)]).status, "regenerating");
-  assert.equal(graded([sample("trial", "w2", false)], [{ caseId: "w4", current: false }]).status, "regenerating", "a kept grade's dispute counts");
-  assert.deepEqual(graded([], [{ caseId: "w4", current: false }]).disputed, ["w4"]);
+  assert.equal(graded([sample("trial", "w2", false)], [{ caseId: "w4", current: false, verdict: "good" }]).status, "regenerating", "a kept grade's dispute counts");
+  assert.deepEqual(graded([], [{ caseId: "w4", current: false, verdict: "good" }]).disputed, ["w4"]);
   assert.deepEqual(graded([sample("trial", "w2", true)]).disputed, []);
 });
 

@@ -6,8 +6,9 @@
 //
 // The grades grow with the task: each is kept once, by case, model and answer, and a person is never
 // asked about an answer they already graded. Each round the judge grades the kept answers again, so a
-// disagreement with any of them counts; one disputed case, not on the current model's own answer, is
-// tolerated: the eval is accepted and that case is left out of measurement until a later run rewrites it.
+// disagreement with any of them counts; one disputed case is tolerated, unless a person graded the current model's own
+// answer wrong where the eval passed it, which moves the bar: the eval is accepted and that case is left out of
+// measurement for every model until a later run rewrites it.
 //
 // Grade-first (`gradeFirst`, the CLI): the answers come from a trial run, the current model's and one
 // cheaper model's, and the search runs only on the accepted eval. Otherwise (the cloud app, until it
@@ -75,7 +76,7 @@ export type LoopEvent =
   | { type: "searched"; artifact: Omit<RunArtifact, "round" | "evalVersion"> }
   | { type: "tried"; artifact: Omit<RunArtifact, "round" | "evalVersion"> }
   /** `kept`: the kept grades of earlier rounds and runs that the eval, as the judge grades them again, disagrees with. */
-  | { type: "graded"; grades: readonly SampleGrade[]; kept?: readonly { caseId: string; current: boolean }[] }
+  | { type: "graded"; grades: readonly SampleGrade[]; kept?: readonly { caseId: string; current: boolean; verdict: SampleGrade["verdict"] }[] }
   | { type: "regenerated" };
 
 /** Answers shown per model: failed ones first, then passed ones, spread over kinds of case. */
@@ -150,12 +151,13 @@ export function advanceLoop(state: LoopState, event: LoopEvent): LoopState {
       const history = [...state.history, { round: state.round, evalVersion: state.evalVersion, bar: state.bar, grades: graded }];
       const next: LoopState = { ...state, bar, history, ...(barSet ? { barSet } : {}) };
       const disputes = [
-        ...samples.filter(sample => disagrees(sample, grades.get(sample.id)!)).map(sample => ({ caseId: sample.caseId, current: sample.role === "current" })),
+        ...samples.filter(sample => disagrees(sample, grades.get(sample.id)!)).map(sample => ({ caseId: sample.caseId, current: sample.role === "current", verdict: grades.get(sample.id)!.verdict })),
         ...event.kept ?? [],
       ];
       const disputed = [...new Set(disputes.map(dispute => dispute.caseId))];
-      // One disputed case is tolerated, unless it is the current model's own answer, which sets the bar.
-      if (disputed.length > 1 || disputes.some(dispute => dispute.current)) return { ...next, status: "regenerating" };
+      // One disputed case is tolerated, and left out for every model. Not when a person graded the current model's own answer wrong
+      // where the eval passed it: that grade moves the bar to the eval's checks, which must then fail such answers.
+      if (disputed.length > 1 || disputes.some(dispute => dispute.current && dispute.verdict === "bad")) return { ...next, status: "regenerating" };
       next.disputed = disputed;
       // Agreement on every sample but at most one case accepts this eval. After a search, a new bar still needs the search run against it; grading first, no search has run yet.
       if (bar !== state.bar && !state.gradeFirst) return { ...next, status: "searching", round: state.round + 1, artifact: null, savedVersion: state.evalVersion };
