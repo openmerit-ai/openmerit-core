@@ -1147,8 +1147,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       };
       /** Who graded the round that accepted the eval. */
       let acceptedBy: string | null = null, unsampled = false;
-      /** The kept grades the eval disagrees with, as advanceLoop counts them: on the current model's answer, none is tolerated. */
-      const keptEvent = () => keptDisputes.map(dispute => ({ caseId: dispute.sample.caseId, current: dispute.sample.model === current.model }));
+      /** The kept grades the eval disagrees with, as advanceLoop counts them, with the person's verdict, which decides whether one on the current model's answer is tolerated. */
+      const keptEvent = () => keptDisputes.map(dispute => ({ caseId: dispute.sample.caseId, current: dispute.sample.model === current.model, verdict: dispute.grade.verdict }));
       let evaluated: Awaited<ReturnType<typeof rank>>;
       for (;;) {
         while (grade && loop.status !== "accepted") {
