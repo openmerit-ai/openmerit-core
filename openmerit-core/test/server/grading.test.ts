@@ -307,6 +307,8 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
     const again = await waitFor(result, value => value.data.phase === "grading" && (value.data.questions as { id: string }[])[0]!.id.includes("_r2_"), 120_000);
     assert.ok(models.calls.some(call => call.ticket === "reviser"), "the reviser ran on OpenMerit's key");
     assert.ok((again.data.notices as string[]).includes("OpenMerit wrote the eval again from your grades of round 1."), JSON.stringify(again.data.notices));
+    // The rewrite was checked against every answer graded on a case it kept, so fixing one disagreement cannot break an accepted answer.
+    assert.ok((again.data.notices as string[]).some(notice => /^OpenMerit checked the rewrite against the \d+ answers you graded before, and it agrees with all of them\.$/.test(notice)), JSON.stringify(again.data.notices));
     // The person sees where the eval disagreed with them: the current model's answer they graded wrong, which the eval passed.
     assert.ok((again.data.notices as string[]).some(notice => notice.startsWith("In round 1 the eval disagreed with you on ") && notice.includes(`openai/gpt-5.4): you said wrong, the eval passed it`)), JSON.stringify(again.data.notices));
     // Round 2 asks only about answers nobody graded, a few at a time, starting with the rewritten case.

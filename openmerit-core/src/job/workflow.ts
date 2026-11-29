@@ -24,6 +24,7 @@ import { agentBundle, caseEvidence } from "../connectors/agent-bundle.ts";
 import { evalEvidence } from "../connectors/eval-command.ts";
 import { EvalProxy, retryable } from "../eval/proxy.ts";
 import { runEval } from "../eval/runner.ts";
+import type { GeneratedEval } from "../eval/generated.ts";
 import type { Harness } from "../harness/harness.ts";
 import { advanceLoop, answerKey, completeHarness, disagrees, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
@@ -44,6 +45,8 @@ export type EvalSpec = Pick<TaskBundle, "description" | "input" | "steps" | "cri
 export type EvalSource = "openmerit" | "chatgpt" | "harness" | "examples" | "app" | "grading";
 /** What a model must meet: the current model's score, or the eval's checks once a person marked the current model's own answers wrong. */
 export type EvalBar = "current" | "criteria";
+/** Answers a person graded that a rewrite of the eval is checked against, at most; and the tries it gets to agree with them all. */
+const MAX_CONSTRAINTS = 24, REVISE_TRIES = 2;
 /** Answers of the pick a person who just accepted the eval checks before it is recommended. */
 const SPOT_CHECK = 4;
 /**
@@ -1044,7 +1047,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             s.state.phase = "cases"; s.state.live = null; s.state.updatedAt = now();
             const account = host.account(s, s.state.input.accountId);
             const { config, fetch } = host.settings();
-            let value;
+            let value: GeneratedEval;
             try {
               // A self-hosted server's OpenMerit Harness rewrites the eval when it is connected. Otherwise the reviser
               // and the case writer run on OpenMerit's key, metered in the job's ledger under this round's keys.
@@ -1055,7 +1058,39 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
                 const writer = createClient(await keysFor(jobId, account, projectId), { fetch, model: model => index.find(model), timeoutMs: 600_000 });
                 harness = completeHarness(completeWith(writer, { endpoint: OPENROUTER, model: config.models.caseWriter }, jobLedger(account, jobId), `${jobId}/revise-r${round}`, s.abortSignal));
               }
-              value = await reviseEval({ bundle: from.bundle, cases: from.usable }, feedbackOf(artifact, grades), harness, s.abortSignal, disputed);
+              // Every answer the person graded on a case that stays is a constraint: the rewrite must still agree with each, so fixing one
+              // disagreement cannot break an answer they already accepted. The judge checks the rewrite on them, and a rewrite that
+              // still disagrees is revised again, criteria only, up to REVISE_TRIES times; the try with the fewest disagreements stays.
+              const replaced = new Set(from.usable.filter(item => disputed.includes(item.id)).map(item => caseKey(item.input)));
+              const byKey = new Map(from.usable.map(item => [caseKey(item.input), item]));
+              const constraints = (await account.taskGrades(taskId)).filter(item => !replaced.has(item.caseKey) && byKey.has(item.caseKey)).slice(-MAX_CONSTRAINTS);
+              const listed = (items: readonly EvalGrade[]) => items.map(item => `- Case ${byKey.get(item.caseKey)!.id}, ${item.model}'s answer: ${item.output.slice(0, 500)}\n  The person said it is ${item.verdict === "good" ? "right" : "wrong"}.${item.note ? ` Their note: ${redact(item.note)}` : ""}`).join("\n");
+              const feedback = feedbackOf(artifact, grades) + (constraints.length ? `\n\nAnswers the person already graded, which the revised criteria and guardrails must still agree with: pass every one they said is right, fail every one they said is wrong. Do not add a rule that one of them breaks.\n${listed(constraints)}` : "");
+              value = await reviseEval({ bundle: from.bundle, cases: from.usable }, feedback, harness, s.abortSignal, disputed);
+              const judgeOptions = config.openrouter.apiKey && constraints.length ? { client: createClient(await keysFor(jobId, account, projectId), { fetch, model: model => models.priced[model] ?? null }), endpoint: OPENROUTER, model: config.models.judge } : null;
+              /** The constraints a revision disagrees with, as the judge grades them on it, with its reason. */
+              const check = async (candidate: typeof value, attempt: number) => {
+                if (!judgeOptions) return [];
+                const grader = graderFor(candidate.bundle, { judge: judgeOptions });
+                const wrong: { grade: EvalGrade; reason: string }[] = [];
+                for (const [index, item] of constraints.entries()) {
+                  try {
+                    const graded = await grader.grade({ bundle: candidate.bundle, caseItem: byKey.get(item.caseKey)!, output: item.output, toolCalls: item.toolCalls.map((call, at) => ({ id: `call_${at}`, ...call })), ledger: jobLedger(account, jobId), key: `${jobId}/revise-r${round}/check-${attempt}/${index}`, signal: s.abortSignal });
+                    if (graded.pass !== (item.verdict === "good")) wrong.push({ grade: item, reason: graded.reason ?? "it passed" });
+                  } catch (error) { if (s.abortSignal.aborted) throw error; }
+                }
+                return wrong;
+              };
+              let disagreeing = await check(value, 1);
+              for (let attempt = 2; disagreeing.length && attempt <= REVISE_TRIES; attempt++) {
+                const again = `Your revision disagrees with ${disagreeing.length} answer${disagreeing.length === 1 ? "" : "s"} the person graded:\n${disagreeing.map(item => `- Case ${byKey.get(item.grade.caseKey)!.id}, ${item.grade.model}'s answer: ${item.grade.output.slice(0, 500)}\n  The person said it is ${item.grade.verdict === "good" ? "right" : "wrong"}; the revised eval ${item.grade.verdict === "good" ? `fails it: ${item.reason}` : "passes it"}.`).join("\n")}\n\n${feedback}`;
+                const retried = await reviseEval(value, again, harness, s.abortSignal, []);
+                const left = await check(retried, attempt);
+                if (left.length < disagreeing.length) { value = { ...retried, cases: value.cases }; disagreeing = left; }
+              }
+              if (constraints.length && judgeOptions) s.state.notices.push(disagreeing.length
+                ? `The rewrite still disagrees with ${disagreeing.length} of the ${constraints.length} answers you graded before: ${disagreeing.map(item => `${byKey.get(item.grade.caseKey)!.id} (${item.grade.model})`).join(", ")}.`
+                : `OpenMerit checked the rewrite against the ${constraints.length} answers you graded before, and it agrees with all of them.`);
             } catch (error) {
               if (s.abortSignal.aborted) throw error;
               return { error: redact(error instanceof Error ? error.message : String(error)).slice(0, 300) };
