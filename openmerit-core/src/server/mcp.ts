@@ -54,7 +54,7 @@ export function describeJob(view: JobView, appUrl: string, decision: Decision | 
   const misses = result && nearMissLine(result);
   if (misses) lines.push(misses);
   if (result?.basedOn?.length) lines.push(`Based on: ${result.basedOn.join(" ")}`);
-  if (result) lines.push(`Report: ${result.reportUrl}`);
+  if (result) lines.push(`Report: ${result.reportUrl} (for the user; call openmerit_report with job_id "${view.jobId}" for the whole report, every case's reason included)`);
   else if (view.status === "running" || view.status === "queued") lines.push(`Provisional pick while it runs: ${view.provisional!.model}. ${view.provisional!.reason} Measured ${view.progress.measured}${view.progress.planned ? ` of about ${view.progress.planned}` : ""} candidate runs so far (updated ${view.updatedAt}); call openmerit_result again later.`);
   // A result's notices include the job's and those of its last stages, such as challengers left out.
   // A failed job's error is its own line; jobs that ended before that also kept it as a notice.
@@ -298,6 +298,13 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
         ready.length ? `Ready since the last session: ${ready.map(item => `${item.id} (${item.status})`).join(", ")}. Call openmerit_result for each.` : "Nothing new since the last session."].join("\n")
       : "No tasks yet. Call openmerit_recommend with a task bundle to start one.";
     return { text, data: { tasks: tasks.map(item => ({ ...item, decision: decisions[item.id] ?? null, eval: heads[item.id] ?? null })), readySinceLastSession: ready } };
+  }
+  if (name === "openmerit_report") {
+    const row = typeof args.job_id === "string" ? await account.job(args.job_id) : null;
+    if (!row) return { text: `No job ${String(args.job_id)} in this account.`, data: {}, isError: true };
+    const report = await account.report({ jobId: row.id });
+    if (!report) return { text: `Job ${row.id} has no report yet. openmerit_result says where it stands.`, data: {}, isError: true };
+    return { text: report.markdown, data: { job_id: row.id, report: report.json } };
   }
   if (name === "openmerit_eval") {
     const taskId = typeof args.task_id === "string" ? args.task_id : "";

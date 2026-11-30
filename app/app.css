@@ -342,6 +342,9 @@ fieldset.grade legend { font-weight: 600; padding: 0; float: left; width: 100%; 
 .grade-choice input { accent-color: var(--green); width: auto; padding: 0; margin: 0; }
 .grade-choice label { white-space: nowrap; }
 .grade-note { display: grid; gap: 2px; }
+.answer-options { display: grid; gap: 6px; }
+.answer-options label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; overflow-wrap: anywhere; }
+.answer-options input { accent-color: var(--green); width: auto; padding: 0; margin: 3px 0 0; flex: none; }
 
 /* Tasks with none yet: the two ways in, side by side where they fit. */
 .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }

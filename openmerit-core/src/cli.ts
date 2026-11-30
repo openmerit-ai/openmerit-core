@@ -34,6 +34,7 @@ and --json; \`openmerit <command> --help\` lists them):
   openmerit eval-command          Measure a task with the repository's eval, self-hosted (openmerit_eval_command)
   openmerit tasks                 The account's tasks (openmerit_tasks)
   openmerit eval --task-id <id>   A task's accepted eval (openmerit_eval)
+  openmerit report --job-id <id>  A finished job's whole report, every case's reason included (openmerit_report)
   openmerit retire --task-id <id> Stop re-running a task (openmerit_retire)
 
   openmerit mcp                   These tools as a stdio MCP server for Claude Code, Codex and other clients,
@@ -53,7 +54,7 @@ const started = Date.now();
 const [command = "help", ...rest] = process.argv.slice(2);
 const log = (line: string) => process.stderr.write(`${line}\n`);
 /** The commands for the server's MCP tools (tool-cli.ts), which print their own help. test/server/cli.test.ts checks them against the tools. */
-const TOOL_COMMAND_NAMES = ["recommend", "result", "answer", "confirmation", "eval-command", "tasks", "eval", "retire"];
+const TOOL_COMMAND_NAMES = ["recommend", "result", "answer", "confirmation", "eval-command", "tasks", "eval", "report", "retire"];
 const ownHelp = TOOL_COMMAND_NAMES.includes(command);
 const isHelp = command === "help" || command === "--help" || command === "-h" || (!ownHelp && (rest.includes("--help") || rest.includes("-h")));
 const isVersion = command === "--version" || command === "-v" || command === "version";

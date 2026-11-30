@@ -184,14 +184,17 @@ function populated(): State {
       k7m2q9: { ...report, decision: approved },
       // Picked, and the coding agent has not sent the user's answer yet.
       // Picked after two rounds of grading against the eval's checks, and the coding agent has not sent the user's answer yet.
-      m5d8q2: { ...report, jobId: "m5d8q2", task: "Reply drafter", createdAt: "2026-11-18T08:50:00Z", decision: null,
+      m5d8q2: { ...report, jobId: "m5d8q2", task: "Reply drafter", createdAt: "2026-11-18T08:50:00Z", decision: null, approval: { id: "approve_m5d8q2", prompt: "Switch Reply drafter to claude-haiku-5-5?", detail: "" },
         grading: { rounds: 2, accepted: true, bar: "criteria", failedChecks: ["G2"], summary: "Your current model fails 1 of your checks (G2); the cheapest model that passes them is anthropic/claude-haiku-5-5, at $0.40 less per 1,000 calls." } }, f9q2w7: keep, p3x8d1: failedEval,
       b2v5h3: { ...report, jobId: "b2v5h3", createdAt: "2026-10-30T10:20:00Z", pick: { ...report.pick!, model: "openai/gpt-5-mini", endpoint: "ep_openai", endpointModel: "gpt-5-mini", passes: 39, costPerCallUsd: 0.00065, savingPerCallUsd: 0.0041 }, top: [], nearMisses: [], decision: declined,
         edit: { edits: [{ file: "src/triage.ts", line: 14, before: 'process.env.TRIAGE_MODEL ?? "gpt-5"', after: 'process.env.TRIAGE_MODEL ?? "gpt-5-mini"' }], instructions: null } },
     },
     jobs: {
       e4n6t0: job("e4n6t0", "enrollment-checker", "Enrollment checker", {}),
-      w8r3k1: job("w8r3k1", "ticket-router", "Ticket router", { status: "needs_input", phase: "label_check", questions: [{ id: "label_check", kind: "multi", prompt: "Which written cases have the right answer?" }], progress: { measured: 0, planned: null }, createdAt: "2026-11-18T11:20:00Z" }),
+      w8r3k1: job("w8r3k1", "ticket-router", "Ticket router", { status: "needs_input", phase: "label_check", questions: [
+        { id: "label_example-7", kind: "choice", prompt: "What is the correct answer for case example-7 of Ticket router?", detail: "ticket: Where is my invoice for March?", options: ["billing", "technical", "account", "skip"].map((value) => ({ value, label: value })), hint: "Answer skip to leave this case out." },
+        { id: "label_check", kind: "multi", prompt: "Are these expected answers right for Ticket router?", detail: "OpenMerit wrote these cases to measure models on. Untick any whose expected answer is wrong: those cases are dropped.", options: [{ value: "written-1", label: "I was charged after I cancelled → billing" }, { value: "written-2", label: "The dashboard shows a blank page → technical" }], default: ["written-1", "written-2"] },
+      ], progress: { measured: 0, planned: null }, createdAt: "2026-11-18T11:20:00Z" }),
       // The grading loop: a person grades two sampled answers, as openmerit-core's gradeQuestions words them, without the eval's own grade.
       g4r9d2: job("g4r9d2", "coding-reviewer", "Coding reviewer", { status: "needs_input", phase: "grading", progress: { measured: 14, planned: 14 }, createdAt: "2026-11-18T11:30:00Z", questions: [
         { id: "grade_coding_reviewer_r1_1", kind: "choice", prompt: "Coding reviewer, answer 1 of 2: is this answer right?", options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }], hint: "or bad: <why> to add a note. A person answers this, not a coding agent.",
@@ -412,6 +415,18 @@ export function createFakeApi(options: { appUrl?: string } = {}): (request: Requ
       job.questions = job.questions.filter((question) => (answers as Record<string, unknown>)[question.id] === undefined);
       if (!job.questions.length) Object.assign(job, { status: "running", phase: "ranking" });
       return json(200, job);
+    }
+    // As the cloud app does: the person's decision on a run's proposed switch, recorded once.
+    if ((match = /^\/api\/runs\/([\w-]+)\/decision$/.exec(path)) && method === "POST") {
+      const found = state.reports[match[1] ?? ""];
+      if (!found) return error(404, "No such run in this account.");
+      if (!found.approval || !found.pick) return error(409, "This run proposes no change to decide on.");
+      if (found.decision) return json(409, { error: "The decision on this run was already recorded.", decision: found.decision });
+      const task = state.tasks.find((item) => item.id === state.runs.find((run) => run.id === found.jobId)?.taskId);
+      found.decision = { jobId: found.jobId, taskId: task?.id ?? "", decision: input?.approved === true ? "approved" : "declined", change: `→ ${found.pick.model}`, by: "user_amira", name: "Amira Haddad", email: null, at: new Date().toISOString() };
+      if (task) task.decision = found.decision;
+      if (task && found.decision.decision === "approved") Object.assign(task, { currentModel: found.pick.model, status: "switched" });
+      return json(200, { decision: found.decision, model: found.pick.model });
     }
     // As the cloud app does: run the task again, after setting its budget per job when budgetUsd is given.
     if ((match = /^\/api\/runs\/([\w-]+)\/rerun$/.exec(path)) && method === "POST") {

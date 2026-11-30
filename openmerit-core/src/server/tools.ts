@@ -93,6 +93,12 @@ export const TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
+    name: "openmerit_report", title: "OpenMerit: a run's full report",
+    description: "A finished job's whole report as Markdown, the same evidence as its page in the web app: every model measured with its pass rate, cost and latency, each case the current model failed with the grader's reason, the checks, the notes and the change. Use it to explain a result or find why cases failed; the report link needs a browser sign-in, this does not.",
+    inputSchema: { type: "object", required: ["job_id"], additionalProperties: false, properties: { job_id: string } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
     name: "openmerit_retire", title: "OpenMerit: retire a task",
     description: "Call this when you remove a model call from the user's code, so OpenMerit stops re-running that task. The task's runs and report links are kept, and a later openmerit_recommend for the same task brings it back. Do not use it to keep a model the user validated: that is the watch guardrail at app.openmerit.ai. Take the task id from openmerit_tasks.",
     inputSchema: { type: "object", required: ["task_id"], additionalProperties: false, properties: { task_id: string } },

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Everything a run asks can be done in the web app or in the coding agent.** A run's task page now answers every question the run asks, such as the label check and a case's correct answer, not only grades, so a run started from the app no longer waits on a coding agent. A recommendation has Switch and Keep current model buttons on its task and run pages: switching records the decision and moves the task onto the pick, as the coding agent's answer does, and the code edit stays for the agent or you to apply.
+- **`openmerit_report` (`openmerit report --job-id <id>`) gives a coding agent a finished job's whole report** as Markdown: every model measured, each case the current model failed with the grader's reason, the checks and the notes. The report link needs a browser sign-in, so an agent could not read why cases failed; `openmerit_result` now points to the tool.
 ## 0.6.0 — 2026-11-30
 
 - **A model too dear for the budget left no longer ends a run.** Before OpenMerit measures a candidate, in the grading trial or the search, it prices measuring it in full at list price, with the judge's calls; a candidate the job's budget left cannot pay for is skipped as not measured, with that reason, and the search goes on with the others. A run whose current model you graded wrong searches every model whatever its price, and such a run stopped at its budget on a model like `openai/gpt-5.5-pro` before it measured the cheaper finalists, so it proposed no switch.

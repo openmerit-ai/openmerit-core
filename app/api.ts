@@ -145,6 +145,8 @@ export interface JobResult {
   search: { pool: number; unplaced: number; samples: string[]; finalists: string[]; challengers: string[]; shortfall: string | null };
   agentEval: { status: "checked" | "missing"; passed: boolean; warning: string | null; baseline: { passes: number; total: number } | null; tried: { model: string; passes: number; total: number; passed: boolean }[] } | null;
   edit: { edits: { file: string; line: number; before: string; after: string }[]; instructions: string | null };
+  // The question a switch is decided by, when the run proposes one: the app and the coding agent both answer it.
+  approval?: { id: string; prompt: string; detail: string } | null;
   spend: { openmeritUsd: number; customerUsd: number };
   guardrails: { effective: Guardrails; from: Partial<Record<GuardrailKey, Level>>; rejected: { key: string; level: Level; reason: string }[] };
   notices: string[];
@@ -166,7 +168,7 @@ export interface Report extends JobResult { jobId: string; task: string; created
 
 // A job's question. In the grading loop (phase "grading") each is one sampled answer: detail holds the model, the
 // input and the answer, without the eval's own grade, and the answer is good or bad, with an optional note after a colon.
-export interface Question { id: string; kind: "choice" | "multi" | "confirm" | "text"; prompt: string; detail?: string; options?: { value: string; label: string }[]; hint?: string }
+export interface Question { id: string; kind: "choice" | "multi" | "confirm" | "text"; prompt: string; detail?: string; options?: { value: string; label: string }[]; default?: string | string[] | boolean | number; hint?: string }
 
 // GET /api/runs/:id before then: the job's live state, with report null.
 export interface JobView {
