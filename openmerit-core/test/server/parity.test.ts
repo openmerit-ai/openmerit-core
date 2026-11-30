@@ -11,7 +11,7 @@ type Run = { status: string; report?: null; questions?: Question[]; pick?: { mod
 /** What a person answers: a label check's queue, or a grade of the answer as OpenMerit's fake grades it. */
 const answerFor = (question: Question) => (question.id.startsWith("label_") ? "billing" : personGrade(question.detail ?? ""));
 
-test("a run goes from its label check to the switch through the web app alone, and through MCP tools alone", async () => {
+test("a run goes from its label check to the switch through the web app alone, through MCP tools alone, and moving between them", async () => {
   const models = await fakeModels();
   const app = await startApp({ models, env: CLERK });
   try {
@@ -70,5 +70,23 @@ test("a run goes from its label check to the switch through the web app alone, a
     await confirm(await person.tool("openmerit_answer", { job_id: mcpJob, answers: { [approval.id]: true } }));
     const listed = await person.tool("openmerit_tasks", {});
     assert.match(listed.text, new RegExp(`agent classifier[^\\n]*${pick.replace(/[/.]/g, "\\$&")}`), listed.text);
+
+    // Both: one run moves between them. The label check is answered in the app, the agent finds the run from its
+    // task list and sends the grades, and the switch is decided in the app.
+    const handoff = (await person.tool("openmerit_recommend", { bundle: bundle("handoff classifier"), environment: "acme/handoff" })).data.job_id as string;
+    const label = await waitFor(() => person.api<Run>(`/api/runs/${handoff}`), run => run.body.status === "needs_input");
+    assert.ok(label.body.questions?.some(question => question.id === "label_example-7"), JSON.stringify(label.body.questions));
+    await person.api(`/api/runs/${handoff}/answers`, { method: "POST", body: JSON.stringify({ answers: { "label_example-7": "billing" } }) });
+    const found = await person.tool("openmerit_tasks", {});
+    assert.match(found.text, new RegExp(`handoff classifier[^\\n]*call openmerit_result with job_id "${handoff}" to continue it`), found.text);
+    const graded = await waitFor(async () => {
+      const value = await person.tool("openmerit_result", { job_id: handoff });
+      const open = (value.data.questions ?? []) as Question[];
+      if (value.data.status === "needs_input" && open.length) await confirm(await person.tool("openmerit_answer", { job_id: handoff, answers: Object.fromEntries(open.map(question => [question.id, answerFor(question)])) }));
+      return value;
+    }, value => ["done", "failed", "stopped"].includes(String(value.data.status)), 180_000);
+    assert.equal(graded.data.status, "done", graded.text);
+    assert.equal((await person.api(`/api/runs/${handoff}/decision`, { method: "POST", body: JSON.stringify({ approved: false }) })).status, 200);
+    assert.match((await person.tool("openmerit_tasks", {})).text, /handoff classifier[^\n]*declined/, "the agent sees the decision made in the app");
   } finally { await stop(app); await models.close(); }
 });
