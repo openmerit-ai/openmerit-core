@@ -111,7 +111,7 @@ try {
 
   assert.equal((await openmerit("--version")).trim(), version);
   const noServer = await mcp();
-  assert.deepEqual(noServer.tools.map(tool => tool.name).sort(), ["openmerit_answer", "openmerit_confirmation", "openmerit_eval", "openmerit_eval_command", "openmerit_recommend", "openmerit_result", "openmerit_retire", "openmerit_tasks"], "openmerit mcp lists the server's tools before there is a server");
+  assert.deepEqual(noServer.tools.map(tool => tool.name).sort(), ["openmerit_answer", "openmerit_confirmation", "openmerit_eval", "openmerit_eval_command", "openmerit_recommend", "openmerit_report", "openmerit_result", "openmerit_retire", "openmerit_tasks"], "openmerit mcp lists the server's tools before there is a server");
   assert.ok(noServer.tasks.isError && /openmerit server start/.test(noServer.tasks.content[0]!.text), "without a server, a tool call says how to get one");
 
   const link = /https?:\/\/\S+\/signin\?code=\S+/.exec(await openmerit("server", "start", "--port", String(port)))?.[0];

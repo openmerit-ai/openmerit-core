@@ -3,7 +3,7 @@ import { date, day, html, model, plural, type Html } from "../html.ts";
 import type { View } from "../view.ts";
 import { empty, header, install } from "./common.ts";
 import { evalForm, formError, measured, readEvalForm } from "./eval-editor.ts";
-import { grading, sendGrades } from "./run.ts";
+import { decide, decisionButtons, grading, questions, sendAnswers, sendGrades } from "./run.ts";
 import { outcome, result } from "./runs.ts";
 
 const guardrails = (level: string, id: string, text: string) => html`<a href="/guardrails/?level=${level}&amp;id=${encodeURIComponent(id)}">${text}</a>`;
@@ -24,10 +24,10 @@ const states: Record<TaskState, (task: Task) => Html> = {
 
 /** What the user decided in their coding agent about the task's latest change, or that the agent has not sent it yet. */
 export const decisionText = (decision: Decision): string =>
-  `${decision.decision === "approved" ? "Approved" : "Declined"} in the coding agent by ${decision.name ?? decision.by} on ${date(decision.at)}`;
+  `${decision.decision === "approved" ? "Approved" : "Declined"} by ${decision.name ?? decision.by} on ${date(decision.at)}`;
 function decided(task: Task): Html {
   if (task.decision && (task.decision.decision === "approved" || task.decision.jobId === task.lastJobId)) return html`<span class="sub">${decisionText(task.decision)}</span>`;
-  return task.pick ? html`<span class="sub">Waiting for a decision in the coding agent</span>` : html``;
+  return task.pick ? html`<span class="sub">Waiting for your decision</span>` : html``;
 }
 
 // One Tasks list, where each task's status says what it needs from you. A task a repository review found is a
@@ -39,7 +39,7 @@ const NEEDS = new Set<Status>(["found", "grade", "agent", "eval", "measure", "re
 const STATUS: Partial<Record<Status, (task: Task) => Html>> = {
   found: () => html`<span class="pill warn">Found in code</span>`,
   grade: () => html`<span class="pill warn">Grade answers</span>`,
-  agent: () => html`<span class="pill warn">Answer in your coding agent</span>`,
+  agent: () => html`<span class="pill warn">Answer its questions</span>`,
   eval: () => html`<span class="pill warn">Check its eval</span>`,
   measure: () => html`<span class="pill tag">Not measured</span>`,
   recommend: () => html`<span class="pill warn">Recommendation</span>`,
@@ -63,7 +63,7 @@ const pill = (status: Status, task: Task): Html => (STATUS[status] ?? states[sta
 function next(status: Status, task: Task, waiting: JobView | undefined): Html {
   switch (status) {
     case "grade": return html`<a href="${taskLink(task)}">Grade ${plural(waiting?.questions.length ?? 0, "answer")}</a><span class="sub">the run continues once every answer has a grade</span>`;
-    case "agent": return html`<span class="sub">OpenMerit asked ${plural(waiting?.questions.length ?? 1, "question")} in your coding agent</span>`;
+    case "agent": return html`<a href="${taskLink(task)}">Answer ${plural(waiting?.questions.length ?? 1, "question")}</a><span class="sub">here or in your coding agent</span>`;
     case "eval": return html`<a href="${taskLink(task, "eval")}">Check its eval</a><span class="sub">your coding agent sent it changed; no runs until you accept it</span>`;
     case "measure": return html`<a href="${taskLink(task)}">Measure it</a><span class="sub">it neither runs nor watches until then</span>`;
     case "measuring": return task.lastJobId ? html`<a href="/r/${task.lastJobId}/">See its progress</a>` : html`<span class="sub">Measuring</span>`;
@@ -232,8 +232,8 @@ export const tasksView: View<Data> = {
           ${retired ? "" : html`<button class="btn" type="button" data-action="retire">Retire</button>`}
           ${me.role === "admin" ? html`<a class="btn danger" href="/data/#delete-task">Delete…</a>` : ""}</p>
         ${grades ? html`<section aria-labelledby="grades"><h2 id="grades">Grade Its Answers</h2>${grading(waiting)}</section>` : ""}
-        ${status === "agent" ? html`<div class="card notice warn" role="note"><p>OpenMerit asked ${plural(waiting?.questions.length ?? 1, "question")} in your coding agent. The run continues once it answers.</p></div>` : ""}
-        ${status === "recommend" ? html`<div class="card notice" role="note"><p>${result(detail, (text) => html`<a href="/r/${detail.lastJobId ?? ""}/">${text}</a>`)}</p><p class="note">Your coding agent asks you to switch or keep, and edits the code when you switch.</p></div>` : ""}
+        ${status === "agent" && waiting ? html`<section aria-labelledby="questions"><h2 id="questions">Answer Its Questions</h2><p class="note">The run continues once they are answered, here or in your coding agent.</p>${questions(waiting)}</section>` : ""}
+        ${status === "recommend" ? html`<div class="card notice" role="note"><p>${result(detail, (text) => html`<a href="/r/${detail.lastJobId ?? ""}/">${text}</a>`)}</p><p class="note">Decide here or in your coding agent. Switching records the new model for the task; your coding agent, or you, applies the code edit.</p>${detail.lastJobId ? decisionButtons(detail.lastJobId) : ""}</div>` : ""}
         <nav class="tabs" aria-label="Task">
           <a href="${taskLink(detail)}"${tab === "runs" ? html` aria-current="page"` : ""}>Runs</a>
           <a href="${taskLink(detail, "eval")}"${tab === "eval" ? html` aria-current="page"` : ""}>Eval${data.eval.accepted ? ` v${data.eval.accepted.version}` : ""}${data.eval.draft ? html` <span class="pill warn">Review</span>` : ""}</a>
@@ -270,6 +270,13 @@ export const tasksView: View<Data> = {
     </section>`;
   },
   actions: {
+    async answer(form, data, ctx) {
+      if (data.kind !== "task" || !data.waiting || !(form instanceof HTMLFormElement)) return;
+      await sendAnswers(form, data.waiting, ctx);
+    },
+    async decide(target, _data, ctx) {
+      await decide(target, ctx);
+    },
     async grade(form, data, ctx) {
       if (data.kind !== "task" || !data.waiting || !(form instanceof HTMLFormElement)) return;
       await sendGrades(form, data.waiting, ctx);

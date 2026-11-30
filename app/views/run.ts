@@ -91,6 +91,67 @@ export async function sendGrades(form: HTMLFormElement, job: JobView, ctx: Ctx):
   await ctx.refresh();
 }
 
+// A run's other questions, such as the label check or a case's correct answer: what the coding agent is asked too, so
+// a person who started the run here answers it here. Each kind takes the answer its question asks for.
+export function questions(job: JobView): Html {
+  return html`<form class="grade-form" data-action="answer">
+    ${job.questions.map((question, index) => {
+      const field = question.kind === "text"
+        ? html`<textarea name="${question.id}" rows="4" required></textarea>`
+        : question.kind === "confirm"
+          ? html`<div class="grade-choice" role="radiogroup"><label><input type="radio" name="${question.id}" value="true" required> Yes</label><label><input type="radio" name="${question.id}" value="false"> No</label></div>`
+          : question.kind === "multi"
+            ? html`<div class="answer-options">${(question.options ?? []).map((option) => html`<label><input type="checkbox" name="${question.id}" value="${option.value}"${(Array.isArray(question.default) ? question.default : []).includes(option.value) ? html` checked` : ""}> <span>${option.label}</span></label>`)}</div>`
+            : html`<div class="answer-options" role="radiogroup">${(question.options ?? []).map((option) => html`<label><input type="radio" name="${question.id}" value="${option.value}" required> <span>${option.label}</span></label>`)}</div>`;
+      return html`<fieldset class="card grade" aria-labelledby="question-${String(index)}">
+        <legend id="question-${String(index)}">${question.prompt}</legend>
+        ${question.detail ? html`<pre class="grade-detail">${question.detail}</pre>` : ""}
+        ${field}
+        ${question.hint ? html`<span class="sub">${question.hint}</span>` : ""}
+      </fieldset>`;
+    })}
+    <p class="form-error" role="alert" hidden></p>
+    <p><button class="btn primary" type="submit">Send ${plural(job.questions.length, "answer")}</button></p>
+  </form>`;
+}
+
+export async function sendAnswers(form: HTMLFormElement, job: JobView, ctx: Ctx): Promise<void> {
+  const values = new FormData(form), error = form.querySelector<HTMLElement>(".form-error");
+  const answers = Object.fromEntries(job.questions.flatMap((question): [string, string | string[] | boolean][] => {
+    if (question.kind === "multi") return [[question.id, values.getAll(question.id).map(String)]];
+    const value = values.get(question.id);
+    if (value === null) return [];
+    return [[question.id, question.kind === "confirm" ? value === "true" : String(value)]];
+  }));
+  try {
+    await ctx.api.send("POST", `/api/runs/${encodeURIComponent(job.jobId)}/answers`, { answers });
+  } catch (failure) {
+    if (!(failure instanceof ApiError) || failure.status >= 500 || !error) throw failure;
+    error.textContent = failure.message;
+    error.hidden = false;
+    return;
+  }
+  ctx.toast("Answers sent.");
+  await ctx.refresh();
+}
+
+// Switch or keep: the person's decision on a run's proposed change, which the coding agent would otherwise send.
+// Switching moves the task onto the pick; the code edit itself is the coding agent's, or a pull request's.
+export const decisionButtons = (jobId: string): Html => html`<p class="task-actions" style="margin-top: 10px">
+  <button class="btn primary" type="button" data-action="decide" data-job="${jobId}" data-approved="true">Switch</button>
+  <button class="btn" type="button" data-action="decide" data-job="${jobId}" data-approved="false">Keep current model</button></p>`;
+
+export async function decide(target: HTMLElement, ctx: Ctx): Promise<void> {
+  const approved = target.dataset.approved === "true", jobId = target.dataset.job ?? "";
+  const ok = await ctx.confirm(approved
+    ? { title: "Switch to the recommended model?", body: "OpenMerit records your decision and measures the task on the new model from now on. Apply the code edit yourself or ask your coding agent: it reads your decision.", confirm: "Switch" }
+    : { title: "Keep the current model?", body: "OpenMerit records your decision. The task keeps its model and its watch.", confirm: "Keep" });
+  if (!ok) return;
+  await ctx.api.send("POST", `/api/runs/${encodeURIComponent(jobId)}/decision`, { approved });
+  ctx.toast(approved ? "Switch recorded." : "Kept the current model.");
+  await ctx.refresh();
+}
+
 const again = () => html`<p style="margin-top: 10px"><button class="btn" type="button" data-action="rerun">Run again</button></p>`;
 
 function live(job: JobView): Html {
@@ -100,7 +161,7 @@ function live(job: JobView): Html {
     running: job.live ? measuring(job) : html`<span class="pill live">Evaluating</span><span class="sub">${job.phase.replace("_", " ")} · ${progress}</span><p class="note">Your coding agent gets the result on its next OpenMerit call, and this page shows the report.</p>`,
     needs_input: job.phase === "grading"
       ? html`<span class="pill warn">Waiting for your grades</span><p class="note">${plural(job.questions.length, "answer")} to grade. <a href="/tasks/?task=${encodeURIComponent(job.taskId)}">Grade them on ${job.task}</a> or in your coding agent; the run continues once every answer has a grade.</p>`
-      : html`<span class="pill warn">Needs input</span><p class="note">OpenMerit asked ${plural(job.questions.length, "question")} in your coding agent, such as a check of the test labels. The run continues once it answers.</p>`,
+      : html`<span class="pill warn">Needs input</span><p class="note">${plural(job.questions.length, "question")}, such as a check of the test labels. <a href="/tasks/?task=${encodeURIComponent(job.taskId)}">Answer them on ${job.task}</a> or in your coding agent; the run continues once they are answered.</p>`,
     failed: html`<p>${job.error ?? "The run stopped before it could recommend a model."}</p>${again()}`,
     stopped: html`<p>The run was stopped${job.error ? `: ${job.error}` : "."}</p>${again()}`,
     done: html`<p>The run finished; its report is being saved. Reload in a moment.</p>`,
@@ -174,7 +235,7 @@ function change(report: Report): Html {
         </div>`)}
         ${instructions ? html`<div class="card notice"><p>${prose(instructions)}</p></div>` : ""}
         ${report.decision ? html`<p style="margin-top: 10px"><span class="pill ${report.decision.decision === "approved" ? "good" : "tag"}">${report.decision.decision === "approved" ? "Approved" : "Declined"}</span> <span class="sub">${decisionText(report.decision)}</span></p>`
-          : edits.length ? html`<p class="note">Your coding agent received this change with the result, asks you before applying it, and sends your answer back here.</p>` : html`<p class="note">Your coding agent received this change with the result.</p>`}
+          : report.approval ? html`<p class="note">Decide here or in your coding agent. Switching records the new model for the task; your coding agent, or you, applies the code edit.</p>${decisionButtons(report.jobId)}` : html`<p class="note">Your coding agent received this change with the result.</p>`}
       </div>`;
 }
 
@@ -283,6 +344,9 @@ export const runView: View<Data> = {
   title,
   render: (data, { me }) => (isLive(data) ? live(data) : report(data, me.role === "admin")),
   actions: {
+    async decide(target, _data, ctx) {
+      await decide(target, ctx);
+    },
     // Run again, or raise the task's budget per job and run again: both spend, so both confirm first.
     async rerun(_target, data, ctx) {
       await rerun(data, null, ctx);

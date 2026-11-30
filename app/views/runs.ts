@@ -33,7 +33,7 @@ export const result = (task: Task, link: (text: Html | string) => Html = (text) 
 const jobStatus: Record<string, Html> = {
   queued: html`<span class="pill">Queued</span>`,
   running: html`<span class="pill live">Evaluating</span>`,
-  needs_input: html`<span class="pill warn">Needs input</span><span class="sub">in your coding agent</span>`,
+  needs_input: html`<span class="pill warn">Needs input</span><span class="sub">on its task page or in your coding agent</span>`,
   failed: html`<span class="pill bad">Did not finish</span>`,
   stopped: html`<span class="pill">Stopped</span>`,
 };

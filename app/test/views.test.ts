@@ -206,20 +206,22 @@ test("a result shows the decision the coding agent sent back, or that it waits f
   const me = await account();
   const approved = await get<Report>("/api/runs/k7m2q9");
   const shown = text(runView.render(approved, page(me)));
-  assert.match(shown, /Approved Approved in the coding agent by Amira Haddad on /);
-  assert.doesNotMatch(runView.render(approved, page(me)).__html, /data-action="approve"/, "only the coding agent sends a decision");
+  assert.match(shown, /Approved Approved by Amira Haddad on /);
+  assert.doesNotMatch(runView.render(approved, page(me)).__html, /data-action="decide"/, "a recorded decision is not asked again");
   // A decision recorded without a name in Clerk shows the user ID.
   assert.match(text(runView.render({ ...approved, decision: { ...approved.decision!, name: null } }, page(me))), /by user_amira on/);
-  assert.match(text(runView.render(await get<Report>("/api/runs/b2v5h3"), page(me))), /Declined Declined in the coding agent by Amira Haddad on /);
-  const waiting = text(runView.render({ ...approved, decision: null }, page(me)));
-  assert.match(waiting, /asks you before applying it, and sends your answer back here/);
+  assert.match(text(runView.render(await get<Report>("/api/runs/b2v5h3"), page(me))), /Declined Declined by Amira Haddad on /);
+  // A pick waiting for its decision is decided here as in the coding agent: Switch or Keep current model.
+  const pending = runView.render({ ...approved, decision: null, approval: { id: "approve_k7m2q9", prompt: "Switch?", detail: "" } }, page(me)).__html;
+  assert.match(pending, /data-action="decide" data-job="k7m2q9" data-approved="true">Switch</);
+  assert.match(pending, /data-approved="false">Keep current model</);
   // Tasks: an approved task runs the pick now, with the decision; a pick without one waits for it.
   // A fresh fake: earlier tests start runs in the shared one.
   // Reply drafter's pick, as if its eval were not waiting for review.
   const decisions = (await (await createFakeApi()(new Request("https://openmerit.ai/api/tasks", { headers: { authorization: "Bearer preview-populated" } }))).json() as Task[]).map((task) => (task.id === "reply-drafter" ? { ...task, state: "watching" as const, watching: true } : task));
   const listed = text(tasksView.render({ kind: "list", tasks: decisions, drafts: [], waiting: {} }, page(me, "show=all")));
-  assert.match(listed, /Ticket router[^]*?claude-haiku-5-5[^]*?Switched to claude-haiku-5-5 saves about \$234 a month Approved in the coding agent by Amira Haddad[^]*?Bill and claim matcher/);
-  assert.match(listed, /Reply drafter[^]*?Recommendation Switch to claude-haiku-5-5[^]*?Waiting for a decision in the coding agent/);
+  assert.match(listed, /Ticket router[^]*?claude-haiku-5-5[^]*?Switched to claude-haiku-5-5 saves about \$234 a month Approved by Amira Haddad[^]*?Bill and claim matcher/);
+  assert.match(listed, /Reply drafter[^]*?Recommendation Switch to claude-haiku-5-5[^]*?Waiting for your decision/);
   // Tinted rows: Tasks marks only a model that changed; Runs marks every run that found a cheaper one,
   // including a pick still waiting and an older one declined since.
   const fresh = createFakeApi();
