@@ -18,7 +18,7 @@
 // structurally and step failures are told apart by their names.
 import { createHash } from "node:crypto";
 import { Loop } from "@rivet-dev/workflows";
-import { applyLabelCheck, BudgetRefused, caseKind, checksBasedOn, completeWith, createClient, createMeasure, flow, graderFor, needsJudge, invalidCases, labelCheck, LABEL_CHECK_QUESTION, writeCases, WRITTEN_CASES, type Case, type Complete, type EndpointConfig, type MeasureResult, type TaskBundle } from "../ranking/index.ts";
+import { applyLabelCheck, BudgetRefused, callCost, caseKind, checksBasedOn, completeWith, createClient, createMeasure, flow, graderFor, needsJudge, invalidCases, labelCheck, LABEL_CHECK_QUESTION, writeCases, WRITTEN_CASES, type Case, type Complete, type EndpointConfig, type MeasureResult, type TaskBundle } from "../ranking/index.ts";
 import { approvalQuestion, basedOn, baselineResult, byKind, CandidateUnavailable, trialOption, catalogueIndex, CHALLENGERS, checkAgent, DEFAULT_REPEATS, EndChallengers, evaluateTask, stableSample, ungradableNotice, FINALISTS, floorNote, mergeEvidence, modelResult, newProgress, redact, SAMPLE_SIZE, score, SMALL_EVAL, strongest, taskResult, type AgentRun, type Catalogue, type CatalogueModel, type Funding, type Ledger, type ModelResult, type ReserveResult, type ResolvedGuardrails, type Settlement, settledUsd } from "../engine/index.ts";
 import { agentBundle, caseEvidence } from "../connectors/agent-bundle.ts";
 import { evalEvidence } from "../connectors/eval-command.ts";
@@ -719,9 +719,11 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
      * One measure call as one workflow step: each repeat and each screen is its own step. Its ledger keys
      * start with the job and the step, so a replay reuses them; a retry after an error is a deliberate
      * repeat, with its own keys. `keep` keeps the run's answers for the grading loop: the step's result
-     * is recorded, so they are redacted and cut short here, as the samples are.
+     * is recorded, so they are redacted and cut short here, as the samples are. `afford` is what measuring the option
+     * in full would cost at list price: an option the job's budget left cannot pay for is skipped as untested, so a
+     * dear model does not end the search for the cheaper ones.
      */
-    const measure = (option: Option, ids: string[] | null, keep = false): Promise<Measured> => {
+    const measure = (option: Option, ids: string[] | null, keep = false, afford: number | null = null): Promise<Measured> => {
       const name = `measure-${++counter}`;
       if (command) return ctx.step({ name, timeout: 0, maxRetries: INTERRUPTIONS, run: async s => { const result = await measureCommand(command, option, ids, `${jobId}/${name}`, host.account(s, s.state.input.accountId), s.abortSignal); if (result.kind === "ok" || result.kind === "unavailable") done(s); return result; } }) as Promise<Measured>;
       if (!ids) throw new Error("measuring without an eval command needs the cases");
@@ -741,6 +743,10 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           };
           s.state.live = live;
           const account = host.account(s, s.state.input.accountId);
+          if (afford !== null) {
+            const spent = await account.spent({ jobId }), left = Math.max(0, budgetUsd - spent.openmeritUsd - spent.customerUsd);
+            if (afford > left) { done(s); return { kind: "unavailable" as const, reason: `measuring it would cost about $${afford.toFixed(2)} at list price, more than the $${left.toFixed(2)} left of the $${budgetUsd.toFixed(2)} ${JOB_BUDGET}` }; }
+          }
           const { client, grader } = await grading(account);
           const byId = new Map(usable.map(item => [item.id, item]));
           let answers: CaseAnswer[] = [];
@@ -773,6 +779,13 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         },
       }) as Promise<Measured>;
     };
+    /** What measuring an option in full costs at list price, with the judge's calls: a screen of `screened` cases, then every case `repeats` times. Null when its price is unknown. */
+    const fullCost = (option: Option, screened: number): number | null => {
+      const perCall = callCost(models.priced[option.endpointModel] ?? null, bundle);
+      if (perCall === null) return null;
+      const judge = needsJudge(bundle) ? callCost(models.priced[host.settings().config.models.judge] ?? null, bundle) ?? 0 : 0;
+      return (perCall + judge) * (screened + caseIds.length * repeats);
+    };
     const done = (s: { state: JobState }) => {
       s.state.progress.measured += 1;
       s.state.progress.planned = Math.max(s.state.progress.planned ?? 0, s.state.progress.measured);
@@ -780,7 +793,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
     };
     const stopFor = (result: Measured, what: string): JobStop => result.kind === "refused"
       // The report keeps what was measured before the budget ran out.
-      ? new JobStop("stopped", "stopped", `Stopped while measuring ${what}: ${result.reason}. Raise the budget in the task's guardrails at app.openmerit.ai to continue.`, refusalFix(result.reason))
+      ? new JobStop("stopped", "stopped", `Stopped while measuring ${what}: ${result.reason}. Raise the budget in the task's guardrails at ${host.settings().config.appUrl.replace(/^https?:\/\//, "")} to continue.`, refusalFix(result.reason))
       : new JobStop("failed", "failed", `Measuring ${what} failed: ${"reason" in result ? result.reason : "unknown error"}`, { kind: "rerun" });
     /** What fixes the end of the challengers, when one ended them. */
     let endedFix: FixFor | null = null;
@@ -906,7 +919,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             const target = option ?? current;
             if (call.provisional && call.role === "screen") plannedTotal = counter + 1 + repeats;
             const ids = items ? [...items] : command ? null : [...caseIds];
-            const result = (call.attempt ?? 1) === 1 && (call.role === "baseline" || call.role === "screen" && call.repeat === 1) && fromTrial(option ? option.key : `current-${call.repeat}`, ids) || await measure(target, ids, grade && call.role === "final" && call.repeat === 1 && (call.attempt ?? 1) === 1);
+            const afford = option && ids && call.role === "screen" && call.repeat === 1 && (call.attempt ?? 1) === 1 ? fullCost(option, ids.length) : null;
+            const result = (call.attempt ?? 1) === 1 && (call.role === "baseline" || call.role === "screen" && call.repeat === 1) && fromTrial(option ? option.key : `current-${call.repeat}`, ids) || await measure(target, ids, grade && call.role === "final" && call.repeat === 1 && (call.attempt ?? 1) === 1, afford);
             if (option && result.kind === "ok" && result.answers?.length && !finalAnswers.has(option.key)) finalAnswers.set(option.key, result.answers);
             if (result.kind === "unavailable") {
               if (!option) throw new JobStop("stopped", "baseline_failed", `${current.model} could not run: ${result.reason}`, { kind: "rerun" });
@@ -959,7 +973,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           const keptAnswers = (before?.answers ?? []).filter(answer => wanted.has(answer.caseId));
           const missing = caseIds.filter(id => !kept.some(item => item.caseId === id));
           if (before && !missing.length) return { ...before, results: kept, answers: keptAnswers };
-          const result = await measure(option, before ? missing : [...caseIds], keep);
+          // The trial's cheaper model is a candidate too: one the budget left cannot measure in full is skipped before it runs.
+          const result = await measure(option, before ? missing : [...caseIds], keep, option === current || before ? null : fullCost(option, caseIds.length));
           if (!before || result.kind !== "ok") return result;
           const share = kept.length / Math.max(1, before.results.length);
           return { ...result, results: [...kept, ...result.results], answers: [...keptAnswers, ...(result.answers ?? [])], costUsd: before.costUsd * share + result.costUsd, graderCostUsd: before.graderCostUsd * share + result.graderCostUsd, costIsEstimate: true };

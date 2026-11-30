@@ -31,11 +31,11 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 export const resourceMetadataUrl = (config: Config) => `${config.publicUrl}/.well-known/oauth-protected-resource/mcp`;
 
 /** Why the job's state stands where it does, for the coding agent. */
-export function describeJob(view: JobView, decision: Decision | null = null): string {
+export function describeJob(view: JobView, appUrl: string, decision: Decision | null = null): string {
   const lines = [`Job ${view.jobId} for ${view.task}: ${view.status} (${view.phase}).`];
   if (view.questions.length) {
     lines.push(view.phase === "grading"
-      ? `It needs a person to grade its answers: show the user each answer below with its detail, ask whether it looks right, and send their verdicts with openmerit_answer, job_id "${view.jobId}", answers keyed by question id: good or bad, with their note after a colon ("bad: <why>"). Never grade for them. They can also grade on the run's page at app.openmerit.ai.`
+      ? `It needs a person to grade its answers: show the user each answer below with its detail, ask whether it looks right, and send their verdicts with openmerit_answer, job_id "${view.jobId}", answers keyed by question id: good or bad, with their note after a colon ("bad: <why>"). Never grade for them. They can also grade on the run's page, ${appUrl}/r/${view.jobId}/.`
       : `It needs the user. Ask them, then call openmerit_answer with job_id "${view.jobId}" and answers keyed by question id:`);
     for (const question of view.questions) lines.push(`- [${question.id}] (${question.kind}) ${question.prompt}${question.options ? `\n  Options: ${question.options.map(option => option.value).join(" | ")}` : ""}${question.detail ? `\n  ${question.detail.split("\n").join("\n  ")}` : ""}${question.hint ? `\n  ${question.hint}` : ""}`);
   }
@@ -184,7 +184,7 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
       if (args.budget_usd !== undefined && typeof args.budget_usd !== "number") return { text: "budget_usd must be a number of US dollars.", data: {}, isError: true };
       started = await rerunJob(client, { accountId: identity.accountId, userId: identity.userId, jobId: String(args.job_id), budgetUsd: typeof args.budget_usd === "number" ? args.budget_usd : null, trigger: "mcp", askedBy });
     } else {
-      if (args.budget_usd !== undefined) return { text: "budget_usd goes with job_id. For a new bundle, the task's budget is a guardrail at app.openmerit.ai.", data: {}, isError: true };
+      if (args.budget_usd !== undefined) return { text: `budget_usd goes with job_id. For a new bundle, the task's budget is a guardrail at ${deps.config.appUrl}.`, data: {}, isError: true };
       const problem = bundleProblem(args.bundle);
       if (problem) return { text: `The task bundle is not usable: ${problem}.`, data: {}, isError: true };
       const environment = typeof args.environment === "string" && args.environment.trim() ? args.environment.trim().replaceAll(":", "-").slice(0, 200) : DEFAULT_ENVIRONMENT;
@@ -208,7 +208,7 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     if (!("jobId" in view)) return view;
     const decision = await account.decision(view.jobId);
     const head = view.result ? (await account.evalHeads())[view.taskId] : undefined;
-    return { text: describeJob(view, decision), data: { ...jobData(view, decision), eval: head ?? null }, ...(view.status === "failed" ? { isError: true } : {}) };
+    return { text: describeJob(view, deps.config.appUrl, decision), data: { ...jobData(view, decision), eval: head ?? null }, ...(view.status === "failed" ? { isError: true } : {}) };
   }
   if (name === "openmerit_answer") {
     const view = await jobView(args.job_id);
@@ -218,7 +218,7 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     // The user's decision on a finished result's change: recorded once, and an approval moves the task onto the pick.
     const approval = view.result?.approval;
     if (approval && Object.hasOwn(answers, approval.id)) return decide(view, (answers as Answers)[approval.id], await account.decision(view.jobId), (await account.job(view.jobId))!.projectId, hold);
-    if (!view.questions.length) return { text: `Job ${view.jobId} has no open questions.\n${describeJob(view, await account.decision(view.jobId))}`, data: jobData(view) };
+    if (!view.questions.length) return { text: `Job ${view.jobId} has no open questions.\n${describeJob(view, deps.config.appUrl, await account.decision(view.jobId))}`, data: jobData(view) };
     // Grades are the user's judgment of the answers: they confirm the grades you relay.
     const grades = view.questions.filter(question => question.id.startsWith("grade_") && Object.hasOwn(answers, question.id));
     if (grades.length) {
@@ -239,7 +239,7 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
       next = await handle.status();
       if (next.updatedAt !== view.updatedAt) break;
     }
-    return { text: describeJob(next), data: jobData(next) };
+    return { text: describeJob(next, deps.config.appUrl), data: jobData(next) };
   }
   if (name === "openmerit_eval_command") {
     if (deps.config.mode === "hosted") return { text: HOSTED_EVAL_COMMAND, data: { status: "refused" }, isError: true };
