@@ -197,6 +197,32 @@ test("a challenger the budget refuses ends the challengers, and the job still re
   } finally { await stop(app); await models.close(); }
 });
 
+test("a candidate the job's budget left cannot pay to measure is skipped untested, and the search still picks a cheaper model", async () => {
+  const models = await fakeModels();
+  // openai/gpt-4o sits in the middle of the ladder, so the grading trial and the search probe it first; each of its calls costs $0.20.
+  // The current model's 8 cases at $0.10 a call leave about $0.20 of the $1 budget.
+  models.cost = model => (model === "openai/gpt-4o" ? 0.2 : model === "openai/gpt-5.4" ? 0.1 : undefined);
+  const app = await startApp({ models, env: CLERK });
+  try {
+    await subscribe(app, "org_dear");
+    const agent = caller(app, "test:user_d:org_dear:admin");
+    const ladder = ["meta-llama/llama-3.1-8b-instruct", "openai/gpt-4o", "inclusionai/ling-3.0-tiny"];
+    await agent.api("/api/guardrails", { method: "PUT", body: JSON.stringify({ level: "environment", id: "acme/dear", settings: { repeats: 1, budgetUsd: 1, allowedModels: ladder } }) });
+    // A prompt of about 6,000 tokens prices a full measurement of gpt-4o (16 calls) at about $0.25 at list price, more than is left.
+    const task = bundle("dear classifier", false);
+    const started = await agent.tool("openmerit_recommend", { bundle: { ...task, prompt: { ...task.prompt, system: `You route support tickets. ${"Read the ticket carefully. ".repeat(900)}` } }, environment: "acme/dear" });
+    const jobId = started.data.job_id as string;
+    assert.ok(jobId, started.text);
+    const done = await untilDone(agent, jobId);
+    assert.equal(done.data.status, "done", done.text);
+    const result = (await agent.api<Result>(`/api/runs/${jobId}`)).body;
+    assert.equal(result.status, "picked", JSON.stringify(result));
+    assert.equal(result.pick?.model, "inclusionai/ling-3.0-tiny");
+    assert.equal(models.calls.filter(call => call.model === "openai/gpt-4o").length, 0, "nothing is sent to a candidate the budget cannot pay for");
+    assert.ok(result.spend.openmeritUsd + result.spend.customerUsd < 1, JSON.stringify(result.spend));
+  } finally { await stop(app); await models.close(); }
+});
+
 test("an evaluation beyond the plan that Stripe failed to record is reported with the account's next job, once, and a retried recommend with the same key starts no job", async () => {
   const models = await fakeModels();
   // A fake Stripe for the real client: the first meter event fails, as an outage would.
@@ -313,6 +339,7 @@ test("a job its budget stops offers to raise the budget, and the rerun it asks f
     const fixes = (stopped.data.result as { fixes: Fix[] }).fixes;
     const raise = fixes.find(fix => fix.kind === "raise_budget");
     assert.ok(raise && /Stopped while measuring/.test(raise.notice), JSON.stringify(fixes));
+    assert.match(raise.notice, /guardrails at app\.openmerit\.test to continue/, "the budget is raised in this server's app");
     assert.equal(raise.budgetUsd, 1, "twice the budget, rounded up to whole dollars");
     assert.match(stopped.text, new RegExp(`Fix: ask the user to raise this task's budget per job to \\$1, then call openmerit_recommend with job_id "${jobId}" and budget_usd 1\\.`));
 
