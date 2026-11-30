@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 — 2026-11-30
+
 - **A model too dear for the budget left no longer ends a run.** Before OpenMerit measures a candidate, in the grading trial or the search, it prices measuring it in full at list price, with the judge's calls; a candidate the job's budget left cannot pay for is skipped as not measured, with that reason, and the search goes on with the others. A run whose current model you graded wrong searches every model whatever its price, and such a run stopped at its budget on a model like `openai/gpt-5.5-pro` before it measured the cheaper finalists, so it proposed no switch.
 - A run stopped at its budget says to raise it in the task's guardrails of the server's own web app, such as `localhost:7330` on a self-hosted server, instead of always at app.openmerit.ai; the coding agent's grading instructions link to the run's page there too.
 - **You see the eval's reason when it disagrees with you.** After you grade a round blind, each answer where your grade and the eval disagree comes back once, with what you said and the eval's verdict and reason. Change your grade if the eval is right, and that answer is settled; keep it, and the eval is written again as before. One slip no longer costs a round: in a real run, a grader passed an answer that listed preferred qualifications as requirements while failing another model for the same mistake.
