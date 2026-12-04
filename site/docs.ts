@@ -1,7 +1,8 @@
 // The docs pages' interactions: the phone menu, Copy buttons on code, heading links that copy
 // their address, the current section in the sidebar, a green underline that sweeps under a
-// heading after a jump to it, copying the page as Markdown for an agent, and search. Without this script the pages still work: the sidebar shows in full and the
-// search trigger stays hidden.
+// heading after a jump to it, copying the page as Markdown for an agent, search, and page changes
+// that swap the article in place. Without this script the pages still work: every link loads its
+// page, the sidebar shows in full and the search trigger stays hidden.
 // An entry with a tool is one of the server's MCP tools: heading is its name, tool its CLI command.
 interface Entry { url: string; page: string; heading: string; text: string; tool?: string }
 
@@ -18,38 +19,24 @@ const flash = (element: HTMLElement) => {
 // Phone menu: a full-screen sheet that slides in, with the toggle turning into a close mark.
 const toggle = document.querySelector<HTMLButtonElement>('.docs-menu-toggle');
 const sidebar = document.querySelector<HTMLElement>('#docs-sidebar');
+const setMenuOpen = (open: boolean) => {
+  if (!toggle || !sidebar) return;
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  sidebar.classList.toggle('is-open', open);
+  if (open) sidebar.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({block: 'center'});
+};
 if (toggle && sidebar) {
   toggle.hidden = false;
-  const setOpen = (open: boolean) => {
-    toggle.setAttribute('aria-expanded', String(open));
-    toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-    sidebar.classList.toggle('is-open', open);
-    if (open) sidebar.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({block: 'center'});
-  };
-  toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+  toggle.addEventListener('click', () => setMenuOpen(toggle.getAttribute('aria-expanded') !== 'true'));
   // A link to a section of this page closes the menu so the section shows.
-  sidebar.addEventListener('click', event => { if ((event.target as Element).closest('a[href^="#"]')) setOpen(false); });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && sidebar.classList.contains('is-open')) { setOpen(false); toggle.focus(); } });
+  sidebar.addEventListener('click', event => { if ((event.target as Element).closest('a[href^="#"]')) setMenuOpen(false); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && sidebar.classList.contains('is-open')) { setMenuOpen(false); toggle.focus(); } });
   // Once the page scrolls under it, the toggle lifts off the page.
   const lift = () => toggle.classList.toggle('is-lifted', scrollY > 8);
   addEventListener('scroll', lift, {passive: true});
   lift();
 }
-
-document.querySelectorAll<HTMLElement>('.docs-code').forEach(block => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'docs-copy';
-  button.setAttribute('aria-label', 'Copy code');
-  button.innerHTML = copyIcon;
-  button.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(block.querySelector('code')?.textContent ?? '');
-    button.setAttribute('aria-label', 'Copied');
-    flash(button);
-    setTimeout(() => button.setAttribute('aria-label', 'Copy code'), 1400);
-  });
-  block.append(button);
-});
 
 // A green underline sweeps once under the heading a jump lands on.
 const sweep = (id: string) => {
@@ -63,58 +50,173 @@ const sweep = (id: string) => {
 addEventListener('hashchange', () => sweep(location.hash.slice(1)));
 if (location.hash) setTimeout(() => sweep(location.hash.slice(1)), 120);
 
-document.querySelectorAll<HTMLAnchorElement>('.docs-heading-link').forEach(link => {
-  link.addEventListener('click', event => {
-    event.preventDefault();
-    const url = new URL(link.getAttribute('href')!, location.href).href;
-    history.replaceState(null, '', url);
-    void navigator.clipboard?.writeText(url).catch(() => {});
-    link.setAttribute('aria-label', 'Link copied');
-    flash(link);
-    setTimeout(() => link.setAttribute('aria-label', 'Copy link to this section'), 1400);
-    link.parentElement?.scrollIntoView({behavior: reduced ? 'auto' : 'smooth'});
-    sweep(link.parentElement?.id ?? '');
-  });
+// Heading links copy their section's address; one listener serves every page the article shows.
+document.addEventListener('click', event => {
+  const link = (event.target as Element).closest<HTMLAnchorElement>('.docs-heading-link');
+  if (!link) return;
+  event.preventDefault();
+  const url = new URL(link.getAttribute('href')!, location.href).href;
+  history.replaceState(history.state, '', url);
+  void navigator.clipboard?.writeText(url).catch(() => {});
+  link.setAttribute('aria-label', 'Link copied');
+  flash(link);
+  setTimeout(() => link.setAttribute('aria-label', 'Copy link to this section'), 1400);
+  link.parentElement?.scrollIntoView({behavior: reduced ? 'auto' : 'smooth'});
+  sweep(link.parentElement?.id ?? '');
 });
 
-// Copy page for your agent: the page's Markdown, as the server sends it for Accept: text/markdown.
-const agentCopy = document.querySelector<HTMLButtonElement>('.docs-agent-copy');
-if (agentCopy) {
-  const label = agentCopy.querySelector('span')!, idle = label.textContent ?? '';
-  let markdown: Promise<string> | null = null;
-  const fetchMarkdown = () => markdown ??= fetch(location.pathname, {headers: {Accept: 'text/markdown'}})
-    .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.text(); })
-    .catch((error: unknown) => { markdown = null; throw error; });
-  agentCopy.addEventListener('pointerenter', () => void fetchMarkdown().catch(() => {}), {once: true});
-  agentCopy.addEventListener('click', async () => {
-    try {
-      // Safari allows a write only when it starts in the click, so the text follows as a promise.
-      if (typeof ClipboardItem !== 'undefined') await navigator.clipboard.write([new ClipboardItem({'text/plain': fetchMarkdown().then(text => new Blob([text], {type: 'text/plain'}))})]);
-      else await navigator.clipboard.writeText(await fetchMarkdown());
-      label.textContent = 'Copied as Markdown';
-      flash(agentCopy);
-    } catch {
-      label.textContent = 'Couldn’t copy; try again';
-    }
-    setTimeout(() => { label.textContent = idle; }, 1600);
+/**
+ * What one page's article needs: Copy buttons on its code, Copy page for your agent, and the
+ * sidebar's mark on the section being read. It runs on load and after each in-place page change;
+ * the signal ends the previous page's listeners.
+ */
+const setupPage = (signal: AbortSignal) => {
+  document.querySelectorAll<HTMLElement>('.docs-code').forEach(block => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'docs-copy';
+    button.setAttribute('aria-label', 'Copy code');
+    button.innerHTML = copyIcon;
+    button.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(block.querySelector('code')?.textContent ?? '');
+      button.setAttribute('aria-label', 'Copied');
+      flash(button);
+      setTimeout(() => button.setAttribute('aria-label', 'Copy code'), 1400);
+    });
+    block.append(button);
   });
-  agentCopy.parentElement!.hidden = false;
-}
 
-// The sidebar marks the section being read.
-const tocLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.docs-toc a'));
-if (tocLinks.length) {
-  const headings = tocLinks.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1)))).filter((heading): heading is HTMLElement => !!heading);
-  const mark = () => {
-    const line = innerHeight * .3;
-    let current = -1;
-    headings.forEach((heading, at) => { if (heading.getBoundingClientRect().top < line) current = at; });
-    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = headings.length - 1;
-    tocLinks.forEach((link, at) => link.classList.toggle('is-active', at === current));
-  };
-  addEventListener('scroll', mark, {passive: true});
-  mark();
-}
+  // Copy page for your agent: the page's Markdown, as the server sends it for Accept: text/markdown.
+  const agentCopy = document.querySelector<HTMLButtonElement>('.docs-agent-copy');
+  if (agentCopy) {
+    const label = agentCopy.querySelector('span')!, idle = label.textContent ?? '', path = location.pathname;
+    let markdown: Promise<string> | null = null;
+    const fetchMarkdown = () => markdown ??= fetch(path, {headers: {Accept: 'text/markdown'}})
+      .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.text(); })
+      .catch((error: unknown) => { markdown = null; throw error; });
+    agentCopy.addEventListener('pointerenter', () => void fetchMarkdown().catch(() => {}), {once: true});
+    agentCopy.addEventListener('click', async () => {
+      try {
+        // Safari allows a write only when it starts in the click, so the text follows as a promise.
+        if (typeof ClipboardItem !== 'undefined') await navigator.clipboard.write([new ClipboardItem({'text/plain': fetchMarkdown().then(text => new Blob([text], {type: 'text/plain'}))})]);
+        else await navigator.clipboard.writeText(await fetchMarkdown());
+        label.textContent = 'Copied as Markdown';
+        flash(agentCopy);
+      } catch {
+        label.textContent = 'Couldn’t copy; try again';
+      }
+      setTimeout(() => { label.textContent = idle; }, 1600);
+    });
+    agentCopy.parentElement!.hidden = false;
+  }
+
+  // The sidebar marks the section being read.
+  const tocLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.docs-toc a'));
+  if (tocLinks.length) {
+    const headings = tocLinks.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1)))).filter((heading): heading is HTMLElement => !!heading);
+    const mark = () => {
+      const line = innerHeight * .3;
+      let current = -1;
+      headings.forEach((heading, at) => { if (heading.getBoundingClientRect().top < line) current = at; });
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = headings.length - 1;
+      tocLinks.forEach((link, at) => link.classList.toggle('is-active', at === current));
+    };
+    addEventListener('scroll', mark, {passive: true, signal});
+    mark();
+  }
+};
+let pageListeners = new AbortController();
+setupPage(pageListeners.signal);
+
+// Page changes, as in the Rex docs: a link to another docs page swaps the article and the sidebar's
+// list in place, with no reload and no fade between the two pages. Each page is fetched when the
+// pointer, a finger or the keyboard reaches its link, so it is usually there before the click.
+// Those early fetches send "Purpose: prefetch", which the domain router does not count as a
+// pageview; opening a page that came early sends the GET that counts it.
+const pages = new Map<string, Promise<string>>();
+const early = new Set<string>();
+const isDocsPage = (url: URL) => url.origin === location.origin && url.pathname.startsWith('/docs/') && !/\.[a-z]+$/i.test(url.pathname);
+const fetchPage = (path: string, prefetch: boolean) => {
+  let page = pages.get(path);
+  if (!page) {
+    page = fetch(path, {cache: 'no-store', headers: prefetch ? {Purpose: 'prefetch'} : {}}).then(response => {
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('text/html')) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    });
+    page.catch(() => { pages.delete(path); early.delete(path); });
+    pages.set(path, page);
+    if (prefetch) early.add(path);
+  }
+  return page;
+};
+const linkTarget = (event: Event) => {
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
+  if (!link || link.target || link.hasAttribute('download')) return null;
+  const url = new URL(link.href);
+  return isDocsPage(url) ? url : null;
+};
+const warm = (event: Event) => {
+  const url = linkTarget(event);
+  if (url && url.pathname !== location.pathname) void fetchPage(url.pathname, true).catch(() => {});
+};
+document.addEventListener('pointerover', warm, {passive: true});
+document.addEventListener('touchstart', warm, {passive: true});
+document.addEventListener('focusin', warm);
+
+history.scrollRestoration = 'manual';
+let shown = location.pathname, change = 0;
+const remember = () => history.replaceState({...(history.state as object | null), scroll: scrollY}, '');
+addEventListener('pagehide', remember);
+const show = async (url: URL, how: 'push' | 'back') => {
+  const ticket = ++change;
+  let html: string;
+  try {
+    html = await fetchPage(url.pathname, false);
+  } catch {
+    location.assign(url.href);
+    return;
+  }
+  if (ticket !== change) return;
+  const next = new DOMParser().parseFromString(html, 'text/html');
+  const main = next.querySelector('#main'), nav = next.querySelector('.docs-nav');
+  if (!main || !nav) { location.assign(url.href); return; }
+  if (early.delete(url.pathname)) void fetch(url.pathname, {cache: 'no-store', keepalive: true}).catch(() => {});
+  if (how === 'push') { remember(); history.pushState({scroll: 0}, '', url.href); }
+  document.title = next.title;
+  for (const selector of ['meta[name="description"]', 'link[rel="canonical"]']) {
+    const now = document.querySelector(selector), then = next.querySelector(selector);
+    if (now && then) now.replaceWith(then);
+  }
+  document.querySelector('#main')!.replaceWith(document.adoptNode(main));
+  document.querySelector('.docs-nav')!.replaceWith(document.adoptNode(nav));
+  shown = url.pathname;
+  pageListeners.abort();
+  pageListeners = new AbortController();
+  setupPage(pageListeners.signal);
+  setMenuOpen(false);
+  const target = url.hash ? document.getElementById(decodeURIComponent(url.hash.slice(1))) : null;
+  const saved = how === 'back' ? (history.state as {scroll?: number} | null)?.scroll : undefined;
+  // A new page starts where it should at once, as a load does; the site's smooth scrolling is for jumps within a page.
+  if (target) { target.scrollIntoView({behavior: 'instant'}); sweep(target.id); } else scrollTo({top: saved ?? 0, behavior: 'instant'});
+  // Screen readers start at the new page's title, as after a load.
+  const title = document.querySelector<HTMLElement>('#main h1');
+  if (title) { title.tabIndex = -1; title.focus({preventScroll: true}); }
+  document.querySelector('.docs-nav [aria-current="page"]')?.scrollIntoView({block: 'nearest'});
+};
+const go = (url: URL) => {
+  if (url.pathname === location.pathname && url.hash) { location.hash = url.hash; return; }
+  void show(url, 'push');
+};
+document.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const url = linkTarget(event);
+  if (!url || (url.pathname === location.pathname && url.hash)) return;
+  event.preventDefault();
+  go(url);
+});
+addEventListener('popstate', () => {
+  if (location.pathname !== shown) void show(new URL(location.href), 'back');
+});
 
 const trigger = document.querySelector<HTMLButtonElement>('.docs-search-trigger');
 if (trigger) {
@@ -177,11 +279,9 @@ if (trigger) {
     loading ??= fetch('/docs/search.json').then(response => response.json() as Promise<Entry[]>).then(all => { entries = all; run(); return all; });
     return loading;
   };
-  const go = (url: string) => {
+  const choose = (url: string) => {
     dialog.close();
-    const target = new URL(url, location.href);
-    if (target.pathname === location.pathname && target.hash) { location.hash = target.hash; return; }
-    location.href = target.href;
+    go(new URL(url, location.href));
   };
   const open = () => {
     if (dialog.open) { input.select(); return; }
@@ -206,7 +306,7 @@ if (trigger) {
       dialog.close();
     } else if (event.key === 'Enter') {
       const chosen = results[active];
-      if (chosen) { event.preventDefault(); go(chosen.url); }
+      if (chosen) { event.preventDefault(); choose(chosen.url); }
     }
   });
   list.addEventListener('pointermove', event => {
@@ -216,7 +316,7 @@ if (trigger) {
   });
   list.addEventListener('click', event => {
     const item = (event.target as Element).closest<HTMLAnchorElement>('.docs-search-item');
-    if (item && !(event.metaKey || event.ctrlKey || event.shiftKey)) { event.preventDefault(); go(item.getAttribute('href')!); }
+    if (item && !(event.metaKey || event.ctrlKey || event.shiftKey)) { event.preventDefault(); choose(item.getAttribute('href')!); }
   });
   dialog.querySelector('.docs-search-close')!.addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });

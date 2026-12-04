@@ -75,6 +75,8 @@ export function capturePageview(request: Request, response: Response, env: Pagev
     if (!pageHosts.has(url.hostname)) return;
     if (skippedPrefixes.some(prefix => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))) return;
     if (bots.test(request.headers.get('user-agent') ?? '')) return;
+    // A page fetched ahead of a click, by the docs' own prefetch or the browser's, is not yet a view.
+    if (/prefetch/i.test(`${request.headers.get('purpose') ?? ''} ${request.headers.get('sec-purpose') ?? ''}`)) return;
     ctx.waitUntil(send(request, env, token).catch(() => undefined));
   } catch {
     // Analytics must never affect the page.

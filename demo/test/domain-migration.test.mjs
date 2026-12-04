@@ -149,7 +149,7 @@ test('cloud paths fail closed until the cloud app origin is configured', async (
   }
 });
 
-test('a page GET queues one cookieless $pageview; API, asset, non-GET, bot and legacy requests queue none', async () => {
+test('a page GET queues one cookieless $pageview; API, asset, non-GET, bot, prefetch and legacy requests queue none', async () => {
   const { default: router } = await import('../domain-router.mjs');
   const page = () => new Response('<h1>OpenMerit</h1>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   const env = {
@@ -202,7 +202,12 @@ test('a page GET queues one cookieless $pageview; API, asset, non-GET, bot and l
     await visit('https://www.openmerit.ai/');
     await visit('https://openmerit.ai/', { headers: { ...headers, 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)' } });
     await visit('https://openmerit.ai/', { headers: { ...headers, 'User-Agent': 'HeadlessChrome/130' } });
+    await visit('https://openmerit.ai/docs/server/', { headers: { ...headers, Purpose: 'prefetch' } });
+    await visit('https://openmerit.ai/docs/server/', { headers: { ...headers, 'Sec-Purpose': 'prefetch;prerender' } });
     assert.deepEqual(sent, []);
+    await visit('https://openmerit.ai/docs/server/');
+    assert.equal(sent.length, 1, 'the GET that opens a prefetched page counts once');
+    sent.length = 0;
     await router.fetch(new Request('https://openmerit.ai/', { headers }), { ...env, POSTHOG_PROJECT_TOKEN: '' }, { waitUntil: () => assert.fail('No token, no capture') });
   } finally {
     globalThis.fetch = realFetch;
