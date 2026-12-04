@@ -5,10 +5,10 @@ import { styleText } from "node:util";
 
 type Rows = [name: string, text: string][];
 
-/** A titled block of aligned rows, the name in cyan and the title in bold. */
+/** A titled block of aligned rows, the name and the title in bold. */
 export function section(title: string, rows: Rows): string {
   const width = Math.max(...rows.map(([name]) => name.length));
-  return [styleText("bold", `${title}:`), ...rows.map(([name, text]) => `  ${styleText("cyan", name.padEnd(width))}  ${text}`)].join("\n");
+  return [styleText("bold", `${title}:`), ...rows.map(([name, text]) => `  ${styleText("bold", name.padEnd(width))}  ${text}`)].join("\n");
 }
 
 const usage = (line: string) => `${styleText("bold", "Usage:")}\n  ${line}`;
