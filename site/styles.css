@@ -84,8 +84,10 @@ svg { display: block; }
 .skip-link { position: fixed; top: 12px; left: 12px; transform: translateY(-150%); z-index: 10; background: var(--ink); color: var(--paper); padding: 10px 20px; }
 .skip-link:focus { transform: translateY(0); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-.brand { display: inline-flex; align-items: center; gap: 9px; }
-.brand-mark { width: 30px; height: 30px; }
+/* The mark is centered on the wordmark's middle. Its drawing leaves 3/28 of its width empty on the right,
+   so a 6px gap looks like 9px. */
+.brand { display: inline-flex; align-items: center; gap: 6px; }
+.brand-mark { width: 30px; height: 30px; flex: none; }
 .brand > span { font-size: 23px; letter-spacing: -1.15px; font-weight: 500; }
 h2 > span { color: var(--muted); }
 code { font-family: var(--mono); }
