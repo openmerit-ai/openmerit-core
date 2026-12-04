@@ -429,8 +429,23 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-main code { padding: .1em .35em; border-radius: .25rem; background: var(--docs-wash); color: var(--ink); font-family: var(--mono); font-size: .86em; letter-spacing: 0; overflow-wrap: break-word; }
 .docs-main :where(pre, .docs-table) { --fill: var(--surface); border: 1px solid transparent; border-radius: .75rem; corner-shape: squircle; background: linear-gradient(var(--fill), var(--fill)) padding-box, linear-gradient(to bottom, var(--docs-edge-top), var(--docs-edge-bottom)) border-box; }
 .docs-code { position: relative; margin-top: 1rem; }
-.docs-code pre { margin: 0; padding: calc(.625rem - 1px) 3rem calc(.625rem - 1px) calc(1rem - 1px); overflow-x: auto; scrollbar-width: thin; }
-.docs-main pre code { padding: 0; background: none; color: var(--ink); font-size: .8125rem; line-height: 1.7; overflow-wrap: normal; }
+.docs-code pre { margin: 0; padding: calc(.625rem - 1px) 2.75rem calc(.625rem - 1px) calc(1rem - 1px); white-space: pre-wrap; }
+/* Each line wraps under its own indent plus two spaces, so a wrapped line reads as a continuation. */
+.docs-code .line { --i: 0ch; display: block; padding-left: calc(var(--i) + 2ch); text-indent: calc(-1 * (var(--i) + 2ch)); }
+.docs-code .line.i1 { --i: 2ch; } .docs-code .line.i2 { --i: 4ch; } .docs-code .line.i3 { --i: 6ch; } .docs-code .line.i4 { --i: 8ch; }
+.docs-code .line.gap { margin-top: .5em; }
+.docs-code .tok-property, .docs-main code .nobr { white-space: nowrap; }
+/* Phones: the panel runs to the screen's edges in a smaller face, so most lines fit; the rest wrap as above. */
+@media (max-width: 46rem) {
+  .docs-code { margin-inline: -1.5rem; }
+  .docs-main .docs-code pre { padding: .75rem 1.5rem; border-inline: 0; border-radius: 0; }
+  .docs-main .docs-code pre code { font-size: .75rem; }
+  .docs-code .line:first-child { padding-right: 1.75rem; }
+  .docs-copy { right: 1rem; }
+  /* A narrow table column may break its code anywhere rather than scroll. */
+  .docs-table code, .docs-table code .nobr { white-space: normal; overflow-wrap: anywhere; }
+}
+.docs-main pre code { padding: 0; background: none; color: var(--ink); font-size: .8125rem; line-height: 1.7; overflow-wrap: anywhere; }
 .docs-copy { position: absolute; top: .375rem; right: .375rem; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 0; border-radius: 999px; background: var(--surface); color: var(--docs-faint); box-shadow: 0 0 .5rem .5rem var(--surface); opacity: 0; transition: color .1s, opacity .15s; }
 .docs-code:hover .docs-copy, .docs-copy:focus-visible, .docs-copy[data-copied] { opacity: 1; }
 @media (hover: none) { .docs-copy { opacity: 1; } }
