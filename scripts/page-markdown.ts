@@ -5,7 +5,9 @@ import TurndownService from 'turndown';
 const turndown = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-', codeBlockStyle: 'fenced', emDelimiter: '*' });
 // Decorations, icons, video controls and the form's fields carry no content for an agent.
 turndown.remove(['script', 'style', 'button', 'input', 'select', 'textarea', 'label']);
-turndown.remove(node => node.nodeName.toLowerCase() === 'svg' || node.getAttribute('aria-hidden') === 'true' || node.classList.contains('film-controls') || node.classList.contains('film-status'));
+// A rule, not remove(): Turndown tries its own rules, such as links, before removals, so a
+// hidden heading anchor would otherwise come out as [#](#id).
+turndown.addRule('decoration', { filter: node => node.nodeName.toLowerCase() === 'svg' || node.getAttribute('aria-hidden') === 'true' || node.classList.contains('film-controls') || node.classList.contains('film-status'), replacement: () => '' });
 turndown.addRule('video', { filter: 'video', replacement: (_content, node) => {
   const video = node as HTMLVideoElement;
   return `[${video.getAttribute('aria-label') ?? 'Video'}](${video.querySelector('source')?.getAttribute('src') ?? ''})`;

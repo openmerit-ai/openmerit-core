@@ -18,7 +18,7 @@ openmerit server start          # run the server here; or `openmerit login` for 
 
 Then ask your coding agent to find a cheaper model for a task: it calls `openmerit_recommend`.
 
-`openmerit setup` registers `openmerit mcp` as `openmerit` with Claude Code (user scope) and Codex, through their own `mcp add` commands, when their CLI is on your `PATH`. An existing `openmerit` entry is left unchanged. Otherwise it prints the stdio command to register with another client. It is safe to rerun.
+`openmerit setup` registers `openmerit mcp` as `openmerit` with Claude Code (user scope) and Codex, through their own `mcp add` commands, when their CLI is on your `PATH`. An existing `openmerit` entry is left unchanged. Otherwise it prints the stdio command to register with another client. It is safe to rerun. In a terminal it asks before registering; `--register-mcp` registers without asking, `--no-register-mcp` skips it, and `--yes` accepts every default.
 
 ### Supported platforms
 
@@ -93,7 +93,7 @@ Later runs and watch runs measure on the accepted eval and ask for no grades, un
 
 The CLI is also a client of an OpenMerit server, with one command for each of the server's MCP tools, so a script or a coding agent without MCP gets the same tools and fields.
 
-- `openmerit login` signs in to openmerit.ai in your browser (OAuth with PKCE, on a loopback port). When the browser runs on another machine, paste the address it ends on. `openmerit login --server <url>` signs in to a self-hosted server with its token file (`--token-file`, default `~/.openmerit/server/token`). The sign-in is kept in `~/.openmerit/login.json` (mode 0600), and the access token refreshes on its own. `openmerit logout` forgets it.
+- `openmerit login` signs in to openmerit.ai in your browser (OAuth with PKCE, on a loopback port). When the browser runs on another machine, paste the address it ends on. `--no-browser` only prints the sign-in address instead of opening a browser. `openmerit login --server <url>` signs in to a self-hosted server with its token file (`--token-file`, default `~/.openmerit/server/token`). The sign-in is kept in `~/.openmerit/login.json` (mode 0600), and the access token refreshes on its own. `openmerit logout` forgets it.
 - Without a login, the commands use the server `openmerit server start` runs on this machine. `OPENMERIT_SERVER` with `OPENMERIT_TOKEN` overrides both, for scripts and CI.
 - `openmerit whoami [--json]` names the server, organization and role.
 - `openmerit recommend`, `result`, `answer`, `confirmation`, `eval-command`, `tasks`, `eval`, `report` and `retire` call `openmerit_recommend` and the rest; `openmerit report --job-id <id>` (MCP `openmerit_report`) prints a finished job's whole report, every failed case's reason included, which the report link shows only after a browser sign-in. Each argument is a flag (`job_id` is `--job-id`); objects and arrays take JSON, `@file` or `-` for stdin, and `--input` takes every argument as one JSON object. They print the tool's text, or with `--json` its structured result. `openmerit <command> --help`, or `openmerit help <command>`, lists the arguments, as it lists the flags of `setup`, `connect`, `login`, `server` and the other commands.
