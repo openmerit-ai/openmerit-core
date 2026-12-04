@@ -12,7 +12,7 @@ const pages = await Promise.all(['/', '/memo/', ...contentPages, ...docsPages].m
 test('live pages keep valid links, unique section IDs and device-driven appearance', async () => {
   for (const page of pages) {
     assert.equal([...page.text.matchAll(/<h1(?:\s|>)/g)].length, 1, page.url);
-    const ids = [...page.text.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+    const ids = [...page.text.matchAll(/\bid="([^"]+)"/g)].map(match => match[1] ?? '');
     assert.equal(ids.length, new Set(ids).size, page.url);
     assert.ok(page.text.includes(`<link rel="canonical" href="https://openmerit.ai${page.url}">`));
     assert.ok(page.text.includes('<meta name="color-scheme" content="light dark">'));
@@ -31,12 +31,12 @@ test('live pages keep valid links, unique section IDs and device-driven appearan
 
 test('the docs are the README, one ## section per page, linking each other rather than GitHub', async () => {
   const readme = await readFile(join(root, 'openmerit-core/README.md'), 'utf8');
-  const headings = [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]);
+  const headings = [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1] ?? '');
   const docs = pages.filter(page => docsPages.includes(page.url));
-  for (const heading of headings) assert.ok(docs.some(page => page.text.includes(`<h1>${heading}</h1>`)), heading);
-  assert.match(docs.find(page => page.url === '/docs/install/')!.text, /npm install -g openmerit/);
+  for (const heading of headings) assert.ok(docs.some(page => page.text.includes(`<title>${heading.replace(/&/g, '&amp;')} · OpenMerit docs</title>`)), heading);
+  assert.match(docs.find(page => page.url === '/docs/install/')!.text.replace(/<[^>]+>/g, ''), /npm install -g openmerit/);
   for (const page of docs) {
-    assert.ok(!/href="https:\/\/github\.com\/[^"]*\/(README|CHANGELOG)\.md#/.test(page.text.replace(/<p class="docs-foot">[\s\S]*?<\/p>/, '')), `${page.url} links a README heading on GitHub`);
+    assert.ok(!/href="https:\/\/github\.com\/[^"]*\/(README|CHANGELOG)\.md#/.test(page.text), `${page.url} links a README heading on GitHub`);
   }
   assert.ok(docs.find(page => page.url === '/docs/mcp/')!.text.includes('href="/docs/client-commands/"'));
 });

@@ -7,7 +7,7 @@ const turndown = new TurndownService({ headingStyle: 'atx', bulletListMarker: '-
 turndown.remove(['script', 'style', 'button', 'input', 'select', 'textarea', 'label']);
 // A rule, not remove(): Turndown tries its own rules, such as links, before removals, so a
 // hidden heading anchor would otherwise come out as [#](#id).
-turndown.addRule('decoration', { filter: node => node.nodeName.toLowerCase() === 'svg' || node.getAttribute('aria-hidden') === 'true' || node.classList.contains('film-controls') || node.classList.contains('film-status'), replacement: () => '' });
+turndown.addRule('decoration', { filter: node => node.nodeName.toLowerCase() === 'svg' || node.getAttribute('aria-hidden') === 'true' || node.hasAttribute('data-decoration') || node.classList.contains('film-controls') || node.classList.contains('film-status'), replacement: () => '' });
 turndown.addRule('video', { filter: 'video', replacement: (_content, node) => {
   const video = node as HTMLVideoElement;
   return `[${video.getAttribute('aria-label') ?? 'Video'}](${video.querySelector('source')?.getAttribute('src') ?? ''})`;
@@ -42,6 +42,6 @@ export function pageMarkdown(html: string, origin: string): string {
   const description = attribute(html, /<meta name="description" content="([^"]*)"/);
   const url = attribute(html, /<link rel="canonical" href="([^"]*)"/);
   const front = [title && `title: ${yaml(title)}`, description && `description: ${yaml(description)}`, url && `url: ${yaml(url)}`].filter(Boolean);
-  const tidy = body.replace(/^[ \t]+$/gm, '').replace(/^ +\[/gm, '[').replace(/\n{3,}/g, '\n\n').trim();
+  const tidy = body.replace(/^[ \t]+$/gm, '').replace(/^ +\[/gm, '[').replace(/^(#{1,6}) {2,}/gm, '$1 ').replace(/\n{3,}/g, '\n\n').trim();
   return `${front.length ? `---\n${front.join('\n')}\n---\n\n` : ''}${tidy}\n`;
 }
