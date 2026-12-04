@@ -327,7 +327,9 @@ code { font-family: var(--mono); }
   --docs-edge-bottom: color-mix(in srgb, var(--ink) 14%, transparent);
   --docs-focus: var(--green);
   --docs-focus-wash: color-mix(in srgb, var(--green) 10%, transparent);
-  --docs-accent: #b0683e;
+  /* OpenMerit's green is the docs' one accent: where you are, a hovered link, a match, a jump. */
+  --docs-accent: var(--green);
+  --docs-here: color-mix(in srgb, var(--green) 88%, var(--ink));
   --docs-ease: cubic-bezier(.32, .72, 0, 1);
   --tok-fn: #586847; --tok-keyword: #9b402f; --tok-string: #8a5a2b; --tok-property: #2f6a63;
   --tok-variable: #7a4f86; --tok-number: #8a5a2b; --tok-operator: #8d8f86; --tok-comment: #8a8d82;
@@ -345,7 +347,8 @@ code { font-family: var(--mono); }
     --docs-edge-top: color-mix(in srgb, var(--ink) 16%, transparent);
     --docs-edge-bottom: color-mix(in srgb, var(--ink) 6%, transparent);
     --docs-focus-wash: color-mix(in srgb, var(--green) 14%, transparent);
-    --docs-accent: #e0a072;
+    --docs-accent: var(--green);
+    --docs-here: var(--green);
     --tok-fn: #b5cc98; --tok-keyword: #eea590; --tok-string: #dcb38a; --tok-property: #8fc6bc;
     --tok-variable: #c8a6d2; --tok-number: #dcb38a; --tok-operator: #8f9886; --tok-comment: #858e7b;
     --shadow-icon: 0 0 0 .5px #e4e7dd14, 0 1px 1px -.5px #0003, 0 2px 2px -1px #0003, 0 4px 4px -2px #0003, 0 8px 8px -4px #00000029;
@@ -381,7 +384,8 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-nav ul { list-style: none; margin: 0; padding: 0; }
 .docs-group h2 { padding-bottom: .75rem; color: var(--docs-faint); font: inherit; }
 .docs-nav-link { display: block; margin-inline-start: -.375rem; padding: .25rem .375rem; border-radius: .375rem; color: var(--docs-soft); scroll-margin-block: 2.75rem; transition: color .1s, background-color .1s; }
-.docs-nav-link:hover, .docs-nav-link[aria-current="page"] { color: var(--ink); }
+.docs-nav-link:hover { color: var(--ink); }
+.docs-nav-link[aria-current="page"] { color: var(--docs-here); }
 .docs-nav-link:focus-visible { outline-offset: -2px; background: var(--docs-focus-wash); color: var(--ink); }
 /* The current page's sections, drawn as the branches of a tree. */
 .docs-toc { padding-bottom: .25rem; font-size: calc(13em / 14); line-height: calc(16em / 13); }
@@ -391,7 +395,10 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-toc li:last-child::before { bottom: auto; height: .92em; }
 .docs-toc li::after { top: .92em; width: .6em; border-top-width: 1px; }
 .docs-toc .docs-nav-link { padding-block: calc(4em / 13); }
-.docs-toc .docs-nav-link.is-active { color: var(--ink); }
+.docs-toc .docs-nav-link { color: var(--docs-soft); }
+.docs-toc .docs-nav-link:hover { color: var(--ink); }
+.docs-toc .docs-nav-link.is-active { color: var(--docs-here); }
+.docs-toc li:has(.is-active)::after { border-color: var(--docs-here); }
 .docs-toc code { font-size: .92em; }
 .docs-side-foot { position: sticky; bottom: 0; display: flex; gap: 1rem; margin-top: 1.5rem; padding: .5rem 0 2rem; background: var(--paper); font-size: .875rem; }
 .docs-side-foot::before { content: ""; position: absolute; inset-inline: 0; bottom: 100%; height: 1.5rem; background: linear-gradient(to bottom, transparent, var(--paper)); pointer-events: none; }
@@ -403,24 +410,32 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-main :where(h1, h2, h3) { color: var(--ink); text-wrap: balance; }
 .docs-main h1 { padding: 3rem 0 .5rem; font: 400 2.125rem/1.15 var(--serif); letter-spacing: -.02em; }
 .docs-crumb { color: var(--docs-faint); }
-.docs-crumb svg { display: inline-block; width: .62em; height: .62em; margin-left: .14em; vertical-align: .02em; stroke-width: 2.2; }
+.docs-crumb-sep { margin-inline: .28em; color: color-mix(in srgb, var(--docs-faint) 60%, var(--paper)); font-weight: 300; }
+.docs-page-actions { margin: .25rem 0 0; }
+.docs-agent-copy { display: inline-flex; align-items: center; gap: .375rem; margin-left: -.5rem; padding: .25rem .5rem; border: 0; border-radius: 999px; background: none; color: var(--docs-faint); font: inherit; font-size: .8125rem; letter-spacing: -.005em; transition: color .1s, background-color .1s; }
+.docs-agent-copy:hover { background: var(--docs-focus-wash); color: var(--docs-here); }
+.docs-agent-copy[data-copied] { color: var(--docs-here); }
+.docs-agent-copy svg { width: .875rem; height: .875rem; flex: none; }
 .docs-main h2 { position: relative; padding-top: 2.5rem; font: 400 1.375rem/1.3 var(--serif); letter-spacing: -.015em; }
 .docs-main h3 { position: relative; padding-top: 1.5rem; font-size: .9375rem; font-weight: 500; letter-spacing: -.005em; }
 .docs-main :where(p, ul, ol, pre, blockquote, .docs-table) { margin: 1rem 0 0; }
 .docs-main strong { color: var(--ink); font-weight: inherit; }
 .docs-main a:not(.docs-heading-link) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--docs-faint); text-decoration-thickness: 1px; text-underline-offset: .2em; box-decoration-break: clone; -webkit-box-decoration-break: clone; transition: text-decoration-color .1s; }
-.docs-main a:not(.docs-heading-link):hover { text-decoration-color: currentColor; }
+.docs-main a:not(.docs-heading-link):hover { text-decoration-color: var(--docs-accent); }
 .docs-main a code { text-decoration: inherit; }
 .docs-heading-link { display: inline-block; width: .875rem; height: .875rem; margin-left: .375rem; vertical-align: -.0625rem; color: var(--docs-faint); opacity: 0; transition: opacity .1s, color .1s; }
 .docs-heading-link svg { width: 100%; height: 100%; }
-.docs-heading-link:hover { color: var(--ink); }
+.docs-heading-link:hover { color: var(--docs-here); }
 .docs-main :where(h2, h3):hover .docs-heading-link, .docs-heading-link:focus-visible, .docs-heading-link[data-copied] { opacity: 1; }
 .docs-heading-link[data-copied] { color: var(--green); }
 @media (hover: none) { .docs-heading-link { opacity: 1; color: color-mix(in srgb, var(--docs-faint) 70%, transparent); } }
-/* After a jump to a section, a light sweeps once across its heading. */
-@keyframes docs-shine { from { background-position: -160px 0; } to { background-position: calc(100% + 160px) 0; } }
-.docs-main .is-shining { background: linear-gradient(105deg, var(--ink) 40%, var(--docs-accent) 50%, var(--ink) 60%) no-repeat 0 0 / 160px 100%, var(--ink); background-clip: text; -webkit-background-clip: text; color: transparent; animation: docs-shine .9s ease-out both; }
-.docs-main .is-shining .docs-heading-link, .docs-main .is-shining code { color: var(--ink); -webkit-text-fill-color: var(--ink); }
+/* After a jump to a section, a green underline draws in under its words, holds, then leaves to the right. */
+@keyframes docs-sweep {
+  0% { background-size: 0 2px; background-position: 0 100%; }
+  35%, 70% { background-size: 100% 2px; background-position: 0 100%; }
+  100% { background-size: 0 2px; background-position: 100% 100%; }
+}
+.docs-main .is-swept .docs-heading-text { padding-bottom: .08em; background: linear-gradient(var(--docs-accent), var(--docs-accent)) no-repeat 0 100% / 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: docs-sweep 1.4s var(--docs-ease) both; }
 .docs-main :where(ul, ol) { padding-left: 1.25rem; }
 .docs-main li + li { margin-top: .375rem; }
 .docs-main li > :where(p, ul, ol):first-child { margin-top: 0; }
@@ -492,6 +507,10 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-search-title mark { margin-inline: -.0625rem; padding-inline: .0625rem; border-radius: .1875rem; background: var(--mark); color: inherit; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .docs-search-excerpt { display: -webkit-box; padding-top: .125rem; overflow: hidden; color: var(--docs-soft); font-size: .8125rem; line-height: 1.45; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .docs-search-excerpt mark { background: none; color: var(--ink); }
+.docs-search-item.is-tool .docs-search-title { display: flex; align-items: baseline; gap: .625rem; }
+.docs-search-item.is-tool code { color: var(--docs-here); font: .875rem var(--mono); }
+.docs-search-cli { overflow: hidden; color: var(--docs-faint); font: .75rem var(--mono); text-overflow: ellipsis; }
+.docs-search-cli mark { background: none; color: var(--docs-soft); }
 .docs-search-enter { margin-top: .375rem; color: var(--docs-faint); font-size: .75rem; opacity: 0; }
 .docs-search-item[aria-selected="true"] .docs-search-enter { opacity: 1; }
 .docs-search-empty { padding: 1rem .75rem .5rem; color: var(--docs-faint); font-size: .875rem; }

@@ -1,8 +1,9 @@
 // The docs pages' interactions: the phone menu, Copy buttons on code, heading links that copy
-// their address, the current section in the sidebar, a light across a heading after a jump to
-// it, and search. Without this script the pages still work: the sidebar shows in full and the
+// their address, the current section in the sidebar, a green underline that sweeps under a
+// heading after a jump to it, copying the page as Markdown for an agent, and search. Without this script the pages still work: the sidebar shows in full and the
 // search trigger stays hidden.
-interface Entry { url: string; page: string; heading: string; text: string }
+// An entry with a tool is one of the server's MCP tools: heading is its name, tool its CLI command.
+interface Entry { url: string; page: string; heading: string; text: string; tool?: string }
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const copyIcon = '<svg class="idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/></svg><svg class="done" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
@@ -50,17 +51,17 @@ document.querySelectorAll<HTMLElement>('.docs-code').forEach(block => {
   block.append(button);
 });
 
-// A light sweeps once across the heading a jump lands on.
-const shine = (id: string) => {
+// A green underline sweeps once under the heading a jump lands on.
+const sweep = (id: string) => {
   const heading = id && document.getElementById(decodeURIComponent(id));
   if (!heading || reduced || !/^H[23]$/.test(heading.tagName)) return;
-  heading.classList.remove('is-shining');
+  heading.classList.remove('is-swept');
   void heading.offsetWidth;
-  heading.classList.add('is-shining');
-  heading.addEventListener('animationend', () => heading.classList.remove('is-shining'), {once: true});
+  heading.classList.add('is-swept');
+  heading.querySelector('.docs-heading-text')?.addEventListener('animationend', () => heading.classList.remove('is-swept'), {once: true});
 };
-addEventListener('hashchange', () => shine(location.hash.slice(1)));
-if (location.hash) setTimeout(() => shine(location.hash.slice(1)), 120);
+addEventListener('hashchange', () => sweep(location.hash.slice(1)));
+if (location.hash) setTimeout(() => sweep(location.hash.slice(1)), 120);
 
 document.querySelectorAll<HTMLAnchorElement>('.docs-heading-link').forEach(link => {
   link.addEventListener('click', event => {
@@ -72,9 +73,33 @@ document.querySelectorAll<HTMLAnchorElement>('.docs-heading-link').forEach(link 
     flash(link);
     setTimeout(() => link.setAttribute('aria-label', 'Copy link to this section'), 1400);
     link.parentElement?.scrollIntoView({behavior: reduced ? 'auto' : 'smooth'});
-    shine(link.parentElement?.id ?? '');
+    sweep(link.parentElement?.id ?? '');
   });
 });
+
+// Copy page for your agent: the page's Markdown, as the server sends it for Accept: text/markdown.
+const agentCopy = document.querySelector<HTMLButtonElement>('.docs-agent-copy');
+if (agentCopy) {
+  const label = agentCopy.querySelector('span')!, idle = label.textContent ?? '';
+  let markdown: Promise<string> | null = null;
+  const fetchMarkdown = () => markdown ??= fetch(location.pathname, {headers: {Accept: 'text/markdown'}})
+    .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.text(); })
+    .catch((error: unknown) => { markdown = null; throw error; });
+  agentCopy.addEventListener('pointerenter', () => void fetchMarkdown().catch(() => {}), {once: true});
+  agentCopy.addEventListener('click', async () => {
+    try {
+      // Safari allows a write only when it starts in the click, so the text follows as a promise.
+      if (typeof ClipboardItem !== 'undefined') await navigator.clipboard.write([new ClipboardItem({'text/plain': fetchMarkdown().then(text => new Blob([text], {type: 'text/plain'}))})]);
+      else await navigator.clipboard.writeText(await fetchMarkdown());
+      label.textContent = 'Copied as Markdown';
+      flash(agentCopy);
+    } catch {
+      label.textContent = 'Couldn’t copy; try again';
+    }
+    setTimeout(() => { label.textContent = idle; }, 1600);
+  });
+  agentCopy.parentElement!.hidden = false;
+}
 
 // The sidebar marks the section being read.
 const tocLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.docs-toc a'));
@@ -114,6 +139,11 @@ if (trigger) {
     const terms = words(query);
     if (!terms.length) return [];
     const score = (entry: Entry) => {
+      // A tool matches on its name and CLI command alone, read with underscores and hyphens as spaces.
+      if (entry.tool) {
+        const names = `${entry.heading} ${entry.tool}`.toLowerCase(), spaced = names.replace(/[_-]/g, ' ');
+        return terms.every(word => names.includes(word) || spaced.includes(word)) ? 30 : 0;
+      }
       const title = `${entry.page} ${entry.heading}`.toLowerCase(), body = entry.text.toLowerCase();
       if (!terms.every(word => title.includes(word) || body.includes(word))) return 0;
       return (entry.url.startsWith('/docs/changelog/') ? 1 : 2) + terms.filter(word => title.includes(word)).length * 10;
@@ -135,7 +165,9 @@ if (trigger) {
     list.innerHTML = results.map((entry, at) => {
       const group = entry.page !== page ? `<p class="docs-search-group">${escape(entry.page)}</p>` : '';
       page = entry.page;
-      return `${group}<a role="option" id="docs-result-${at}" class="docs-search-item" href="${escape(entry.url)}" aria-selected="${at === active}"><span><span class="docs-search-title">${highlight(entry.heading || entry.page, query)}</span><span class="docs-search-excerpt">${highlight(excerpt(entry, query), query)}</span></span><span class="docs-search-enter" aria-hidden="true">↵</span></a>`;
+      const title = entry.tool ? `<code>${highlight(entry.heading, query)}</code><span class="docs-search-cli">${highlight(entry.tool, query)}</span>` : highlight(entry.heading || entry.page, query);
+      const about = entry.tool ? escape(entry.text.match(/^.+?\.(?=\s|$)/)?.[0] ?? entry.text) : highlight(excerpt(entry, query), query);
+      return `${group}<a role="option" id="docs-result-${at}" class="docs-search-item${entry.tool ? ' is-tool' : ''}" href="${escape(entry.url)}" aria-selected="${at === active}"><span><span class="docs-search-title">${title}</span><span class="docs-search-excerpt">${about}</span></span><span class="docs-search-enter" aria-hidden="true">↵</span></a>`;
     }).join('');
     input.setAttribute('aria-activedescendant', `docs-result-${active}`);
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
@@ -168,6 +200,10 @@ if (trigger) {
       if (!results.length) return;
       active = (active + (event.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length;
       render();
+    } else if (event.key === 'Escape') {
+      // A search field's own Escape only clears it; one press should close search.
+      event.preventDefault();
+      dialog.close();
     } else if (event.key === 'Enter') {
       const chosen = results[active];
       if (chosen) { event.preventDefault(); go(chosen.url); }
