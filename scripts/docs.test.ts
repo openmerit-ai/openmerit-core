@@ -29,6 +29,17 @@ test('live pages keep valid links, unique section IDs and device-driven appearan
   }
 });
 
+test('docs search lists every MCP tool the server has, by name and CLI command, linking a docs page', async () => {
+  const {TOOLS} = await import('../openmerit-core/src/server/tools.ts');
+  const entries = JSON.parse(await readFile(join(site, 'docs/search.json'), 'utf8')) as {url: string; heading: string; tool?: string}[];
+  for (const tool of TOOLS) {
+    const entry = entries.find(each => each.tool && each.heading === tool.name);
+    assert.ok(entry, tool.name);
+    assert.equal(entry.tool, `openmerit ${tool.name.slice('openmerit_'.length).replace(/_/g, '-')}`);
+    assert.ok(docsPages.includes(entry.url.split('#')[0]!), `${tool.name}: ${entry.url}`);
+  }
+});
+
 test('every docs code line fits its panel at desktop widths, so no code block scrolls sideways', () => {
   // A panel holds 63 characters of code at 1024px and wider; shell lines are laid out to 62 by codeLines.
   const unescape = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
