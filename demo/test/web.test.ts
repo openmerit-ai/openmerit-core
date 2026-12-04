@@ -21,7 +21,7 @@ test('the landing page stays at root, the retired walkthrough and /scout redirec
     const playground = await web.fetch(new Request(`https://example.test${path}`), webEnv);
     assert.equal(playground.status, 308, path); assert.equal(playground.headers.get('location'), 'https://example.test/', path);
   }
-  for (const page of ['vs-routers', 'run-locally']) {
+  for (const page of ['vs-routers', 'run-locally', 'docs', 'docs/client-commands']) {
     const response = await web.fetch(new Request(`https://example.test/${page}?ref=x`), webEnv);
     assert.equal(response.status, 308); assert.equal(response.headers.get('location'), `https://example.test/${page}/?ref=x`);
   }
@@ -47,7 +47,7 @@ test('pages answer agents that ask for text/markdown with their Markdown version
 
 test('retired pages and APIs return 404 without reading assets or secrets', async () => {
   const unavailable = new Proxy({}, { get() { assert.fail('Retired pages must not read bindings or assets'); } }) as WebEnv;
-  for (const path of ['/connect', '/connect/', '/connect/api/device', '/scouting', '/playground', '/playground/other', '/index.html', '/docs/', '/memo/', '/demo/api/session']) {
+  for (const path of ['/connect', '/connect/', '/connect/api/device', '/scouting', '/playground', '/playground/other', '/index.html', '/docs/scout/', '/memo/', '/demo/api/session']) {
     for (const method of ['GET', 'HEAD', 'POST']) assert.equal((await web.fetch(new Request(`https://example.test${path}`, { method }), unavailable)).status, 404, `${method} ${path}`);
   }
 });

@@ -83,7 +83,7 @@ test('retired pages and APIs are offline on every public host', async () => {
   const { default: router } = await import('../domain-router.mjs');
   const env = new Proxy({}, { get(target, key) { assert.fail(`Retired routes must not call ${String(key)}`); } });
   for (const host of ['openmerit.ai', 'www.openmerit.ai', 'openmerit.site', 'www.openmerit.site']) {
-    for (const path of ['/index.html', '/scouting', '/playground', '/playground/', '/playground/other', '/playground/scout/extra', '/vs-routers/extra', '/run-locally/extra', '/run-locally.html', '/connections', '/docs', '/docs/', '/docs/scout/', '/docs/scout/source.md', '/docs/manifest.json', '/memoir', '/memo-other/', '/memo.css/extra', '/memo-access.js.map', '/demo/', '/demo/api/session', '/demo/internal/abc/infer', '/engineering/', '/script.js', '/illustrations.js']) {
+    for (const path of ['/index.html', '/scouting', '/playground', '/playground/', '/playground/other', '/playground/scout/extra', '/vs-routers/extra', '/run-locally/extra', '/run-locally.html', '/connections', '/docs/scout/', '/docs/install/extra', '/docs/scout/source.md', '/docs/manifest.json', '/memoir', '/memo-other/', '/memo.css/extra', '/memo-access.js.map', '/demo/', '/demo/api/session', '/demo/internal/abc/infer', '/engineering/', '/script.js', '/illustrations.js']) {
       for (const method of ['GET', 'HEAD', 'POST']) {
         let request = new Request(`https://${host}${path}`, { method });
         let result = await router.fetch(request, env);
