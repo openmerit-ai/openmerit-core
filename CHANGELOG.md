@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-04
+
 - `openmerit help` is one screen: commands grouped under Get started, Tasks and jobs, Server and Other, one line each, with headings and command names in bold on a terminal (plain when piped or under `NO_COLOR`). `setup`, `connect`, `login`, `logout`, `whoami`, `server` and `mcp` now have their own `--help` with their flags, and `openmerit help <command>` prints any command's help instead of the full list.
 - A run can move between the web app and the coding agent at any step: `openmerit_tasks` names each task's open run, wherever it started, and tells the agent to continue it with `openmerit_result`.
 - **Everything a run asks can be done in the web app or in the coding agent.** A run's task page now answers every question the run asks, such as the label check and a case's correct answer, not only grades, so a run started from the app no longer waits on a coding agent. A recommendation has Switch and Keep current model buttons on its task and run pages: switching records the decision and moves the task onto the pick, as the coding agent's answer does, and the code edit stays for the agent or you to apply.
