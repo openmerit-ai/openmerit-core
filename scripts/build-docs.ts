@@ -78,7 +78,16 @@ export async function buildDocs(root: string): Promise<void> {
   md.renderer.rules.table_close = () => '</table></div>\n';
   md.renderer.rules.heading_close = (tokens, at) => {
     const id = tokens[at - 2]!.attrGet('id');
-    return `<a class="docs-anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a></${tokens[at]!.tag}>\n`;
+    return `<a class="docs-heading-link" href="#${id}" aria-label="Copy link to this section" data-decoration>${linkIcon}</a></${tokens[at]!.tag}>\n`;
+  };
+  md.renderer.rules.fence = (tokens, at) => {
+    const token = tokens[at]!, lang = token.info.trim().split(/\s+/)[0] ?? '';
+    return `<div class="docs-code"><pre${lang ? ` data-lang="${escape(lang)}"` : ''}><code${lang ? ` class="language-${escape(lang)}"` : ''}>${highlight(token.content.replace(/\n$/, ''), lang)}</code></pre></div>\n`;
+  };
+  // As the Rex docs do for `rex`: the command name in inline code takes the code's function color.
+  md.renderer.rules.code_inline = (tokens, at) => {
+    const code = escape(tokens[at]!.content);
+    return `<code>${code.replace(/^openmerit(?=\s|$)/, '<span class="tok-fn">openmerit</span>')}</code>`;
   };
 
   for (const page of pages) {
@@ -100,8 +109,8 @@ export async function buildDocs(root: string): Promise<void> {
 
   const output = join(root, 'site/docs');
   await rm(output, {recursive: true, force: true});
-  for (const [at, page] of pages.entries()) {
-    const html = render(page, pages[at - 1], pages[at + 1]);
+  for (const page of pages) {
+    const html = render(page);
     const directory = join(root, 'site', page.url);
     await mkdir(directory, {recursive: true});
     await writeFile(join(directory, 'index.html'), html);
@@ -127,17 +136,60 @@ function description(page: Page): string {
 }
 
 const mark = '<svg viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 27V13a11 11 0 0 1 22 0v14M8 27V13a6 6 0 0 1 12 0v14M14 16v11"/></svg>';
+const linkIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5a2.8 2.8 0 0 0 4 0l2.2-2.2a2.8 2.8 0 0 0-4-4l-.7.7"/><path d="M9.5 6.5a2.8 2.8 0 0 0-4 0L3.3 8.7a2.8 2.8 0 0 0 4 4l.7-.7"/></svg>';
+const searchIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.5 10.5 3.25 3.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const chevron = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
 
-function render(page: Page, previous: Page | undefined, next: Page | undefined): string {
+const span = (kind: string, text: string) => `<span class="tok-${kind}">${escape(text)}</span>`;
+const JS_KEYWORDS = new Set(['import', 'from', 'export', 'const', 'let', 'var', 'for', 'of', 'in', 'await', 'async', 'if', 'else', 'throw', 'new', 'return', 'function', 'true', 'false', 'null', 'undefined']);
+
+/** Colors code at build time, so the page needs no highlighter: shell and JavaScript, the README's languages. */
+export function highlight(code: string, lang: string): string {
+  if (lang === 'js' || lang === 'ts' || lang === 'javascript' || lang === 'typescript') {
+    return code.replace(/(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\b(\d+(?:\.\d+)?)\b|([A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)|([^\w\s"'`/]+|\/)|(\s+)/g,
+      (_all, comment?: string, string?: string, number?: string, call?: string, word?: string, punct?: string, space?: string) => {
+        if (comment) return span('comment', comment);
+        if (string) return span('string', string);
+        if (number) return span('number', number);
+        if (call) return JS_KEYWORDS.has(call) ? span('keyword', call) : span('fn', call);
+        if (word) return JS_KEYWORDS.has(word) ? span('keyword', word) : escape(word);
+        if (punct) return /^(=>|===|!==|\?\?|&&|\|\||[=!<>+\-*%]=?)$/.test(punct) ? span('operator', punct) : escape(punct);
+        return escape(space ?? '');
+      });
+  }
+  if (!['sh', 'bash', 'shell', 'console', ''].includes(lang)) return escape(code);
+  return code.split('\n').map(line => {
+    // A comment starts at a # that begins the line or follows a space.
+    const at = line.search(/(^|\s)#/), hash = at < 0 ? -1 : line.indexOf('#', at);
+    const command = hash < 0 ? line : line.slice(0, hash), comment = hash < 0 ? '' : line.slice(hash);
+    let first = true;
+    const body = command.replace(/("(?:\\.|[^"\\])*"|'[^']*')|(\s+)|(\|\||&&|[|;>])|(--?[A-Za-z][\w-]*(?:=\S*)?)|(\$\w+|\$\{[^}]*\})|(\S+)/g,
+      (_all, string?: string, space?: string, operator?: string, flag?: string, variable?: string, word?: string) => {
+        if (space) return space;
+        if (operator) { first = true; return span('operator', operator); }
+        if (string) { first = false; return span('string', string); }
+        if (flag && !first) return span('property', flag);
+        if (variable) { first = false; return span('variable', variable); }
+        const text = word ?? flag ?? '';
+        if (first) { first = false; return span('fn', text); }
+        return escape(text);
+      });
+    return body + (comment ? span('comment', comment) : '');
+  }).join('\n');
+}
+
+function render(page: Page): string {
   const about = escape(description(page)), title = escape(page.title);
+  const group = docsGroups.find(each => each.pages.some(([url]) => url === page.url))!;
   const toc = page.sections.filter(section => section.level === 2);
-  const nav = docsGroups.map(group => `${group.title ? `      <p class="docs-group">${escape(group.title)}</p>\n` : ''}      <ul>\n${group.pages.map(([url, heading]) => {
-    if (url !== page.url) return `        <li><a href="${url}">${escape(heading)}</a></li>\n`;
-    // The page's own sections, when they are few enough to list.
-    const sections = toc.length > 1 && toc.length <= 12 ? `\n          <ul class="docs-toc">\n${toc.map(section => `            <li><a href="#${section.id}">${section.html}</a></li>\n`).join('')}          </ul>\n        ` : '';
-    return `        <li><a href="${url}" aria-current="page">${escape(heading)}</a>${sections}</li>\n`;
-  }).join('')}      </ul>\n`).join('');
-  const pager = (other: Page | undefined, label: string, rel: string) => other ? `<a href="${other.url}" rel="${rel}"><small>${label}</small><span>${escape(other.title)}</span></a>` : '<span></span>';
+  const nav = docsGroups.map(each => `        <div class="docs-group">\n${each.title ? `          <h2>${escape(each.title)}</h2>\n` : ''}          <ul>\n${each.pages.map(([url, heading]) => {
+    if (url !== page.url) return `            <li><a class="docs-nav-link" href="${url}">${escape(heading)}</a></li>\n`;
+    // The page's own sections, drawn as branches of a tree, when they are few enough to list.
+    const sections = toc.length > 1 && toc.length <= 12 ? `\n              <ul class="docs-toc">\n${toc.map(section => `                <li><a class="docs-nav-link" href="#${section.id}">${section.html}</a></li>\n`).join('')}              </ul>\n            ` : '';
+    return `            <li><a class="docs-nav-link" href="${url}" aria-current="page">${escape(heading)}</a>${sections}</li>\n`;
+  }).join('')}          </ul>\n        </div>\n`).join('');
+  // The group goes before the title, as a breadcrumb, for people; agents read the title alone.
+  const crumb = group.title ? `<span class="docs-crumb" aria-hidden="true">${escape(group.title)}${chevron} </span>` : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -156,31 +208,30 @@ function render(page: Page, previous: Page | undefined, next: Page | undefined):
   <meta name="twitter:card" content="summary_large_image">
   <title>${title} · OpenMerit docs</title>
   <link rel="canonical" href="${origin}${page.url}">
-  <link rel="alternate" type="text/markdown" href="index.md">
+  <link rel="alternate" type="text/markdown" href="index.md" title="This page as Markdown, for agents">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/geist-serif.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=20261204-docs">
+  <link rel="stylesheet" href="/styles.css?v=20261205-docs">
+  <style>@view-transition { navigation: auto; }</style>
+  <script type="speculationrules">{"prerender": [{"where": {"href_matches": "/docs/*"}, "eagerness": "moderate"}]}</script>
 </head>
 <body class="docs-page">
   <a class="skip-link" href="#main">Skip to content</a>
-  <aside class="docs-sidebar">
-    <div class="docs-bar">
-      <a class="docs-brand" href="/docs/">${mark}<span>OpenMerit <em>Docs</em></span></a>
-      <button class="docs-menu-button" type="button" aria-expanded="false" aria-controls="docs-nav" hidden>Menu</button>
+  <a class="docs-logo docs-page-logo" href="/docs/" aria-label="OpenMerit docs">${mark}</a>
+  <button class="docs-menu-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="docs-sidebar" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path class="bar-top" d="M3.5 7.25h13"/><path class="bar-bottom" d="M3.5 12.75h13"/></svg></button>
+  <aside id="docs-sidebar" class="docs-sidebar">
+    <div class="docs-sidebar-scroll">
+      <a class="docs-logo" href="/docs/" aria-label="OpenMerit docs">${mark}</a>
+      <button class="docs-search-trigger" type="button" hidden>${searchIcon}<span>Search</span><kbd>⌘K</kbd></button>
+      <nav class="docs-nav" aria-label="Documentation">
+${nav}      </nav>
+      <p class="docs-side-foot"><a href="/">openmerit.ai</a><a href="${repository}">GitHub</a></p>
     </div>
-    <button class="docs-search-button" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search<kbd>/</kbd></button>
-    <nav id="docs-nav" class="docs-nav" aria-label="Documentation">
-${nav}      <p class="docs-links"><a href="/">openmerit.ai</a><a href="${repository}">GitHub</a></p>
-    </nav>
   </aside>
-  <div class="docs-content">
-    <main id="main" class="docs-main">
-<h1>${title}</h1>
-${md.renderer.render(page.tokens, md.options, {})}    </main>
-    <nav class="docs-pager" aria-label="Previous and next page">${pager(previous, 'Previous', 'prev')}${pager(next, 'Next', 'next')}</nav>
-    <p class="docs-foot"><a href="index.md">This page as Markdown</a> · <a href="${repository}/blob/main/${page.file}#L${page.line}">Edit on GitHub</a></p>
-  </div>
+  <main id="main" class="docs-main">
+<h1>${crumb}${title}</h1>
+${md.renderer.render(page.tokens, md.options, {})}  </main>
   <script type="module" src="/assets/docs.js"></script>
 </body>
 </html>
