@@ -15,8 +15,8 @@ test("every MCP tool has a CLI command, listed in the help, with its own --help"
   for (const tool of TOOLS) {
     const command = commandName(tool.name);
     assert.ok(TOOL_COMMANDS.has(command), tool.name);
-    assert.ok(help.includes(`openmerit ${command} `) && help.includes(`(${tool.name})`), `openmerit help lists ${command}`);
-    assert.match(cli(command, "--help"), new RegExp(`^openmerit ${command}: .*\\(MCP tool ${tool.name}\\)`), `${command} --help prints the tool's help`);
+    assert.match(help, new RegExp(`^  ${command}  `, "m"), `openmerit help lists ${command}`);
+    for (const args of [[command, "--help"], ["help", command]]) assert.match(cli(...args), new RegExp(`^openmerit ${command}: .*\\(MCP tool ${tool.name}\\)`), `${args.join(" ")} prints the tool's help`);
   }
 });
 

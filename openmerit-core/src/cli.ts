@@ -4,52 +4,6 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const HELP = `OpenMerit: find the cheapest model that does each task in your code as well as the one it uses
-today. The CLI and its MCP server are clients of an OpenMerit server: openmerit.ai, or one you run on this
-machine with \`openmerit server start\`.
-
-Usage:
-  openmerit setup                 Register the MCP server with Claude Code and Codex, and say how to get a server.
-  openmerit connect [claude-code|codex|api]
-                                  Power OpenMerit Harness with Claude Code (its own login), Codex models
-                                  (a ChatGPT Plus/Pro sign-in) or an API key. Signs in when needed.
-  openmerit server start [--port <n>]
-                                  Start the self-hosted OpenMerit server (the one openmerit.ai runs) in the
-                                  background on 127.0.0.1 (default port 7330; its engine also takes the port + 1, + 2,
-                                  + 3 and + 11), and print a sign-in link for its web app.
-  openmerit server [status|stop|link]
-                                  Whether it runs, stop it, or a new one-time sign-in link for its web app.
-  openmerit login [--server <url>] [--token-file <path>]
-                                  Sign in to openmerit.ai (default) or a self-hosted server; the commands
-                                  below then use it. Without a login they use the server this machine runs.
-  openmerit logout                Forget that sign-in.
-  openmerit whoami [--json]       The server, organization and role the CLI acts as.
-
-Commands for the server's MCP tools (each takes the tool's arguments as flags, --input <json|@file|->,
-and --json; \`openmerit <command> --help\` lists them):
-  openmerit recommend             Start measuring cheaper models for a task (openmerit_recommend)
-  openmerit result --job-id <id>  A job's state, questions or result (openmerit_result)
-  openmerit answer                Send the user's answers to a job's questions (openmerit_answer)
-  openmerit confirmation          Whether the user confirmed a held request (openmerit_confirmation)
-  openmerit eval-command          Measure a task with the repository's eval, self-hosted (openmerit_eval_command)
-  openmerit tasks                 The account's tasks (openmerit_tasks)
-  openmerit eval --task-id <id>   A task's accepted eval (openmerit_eval)
-  openmerit report --job-id <id>  A finished job's whole report, every case's reason included (openmerit_report)
-  openmerit retire --task-id <id> Stop re-running a task (openmerit_retire)
-
-  openmerit mcp                   These tools as a stdio MCP server for Claude Code, Codex and other clients,
-                                  forwarded to the server the CLI uses.
-
-Connect options:
-  --model <id>          Model for claude-code or codex
-  --device-code         Sign in to ChatGPT with a code entered on any device (for servers)
-  --api-provider <pi provider> --api-model <id> --api-key-env <VAR>
-  --yes                 Accept defaults; never prompt
-
-Setup options:
-  --register-mcp | --no-register-mcp  Register without asking, or skip it
-  --yes                 Accept defaults; never prompt`;
-
 const started = Date.now();
 const [command = "help", ...rest] = process.argv.slice(2);
 const log = (line: string) => process.stderr.write(`${line}\n`);
@@ -119,8 +73,19 @@ async function loginCommand(args: string[]) {
   log(`Signed in to ${signedIn.server}${signedIn.mode === "self-hosted" ? " (self-hosted)" : ""}. \`openmerit whoami\` shows the organization.`);
 }
 
+/** `openmerit help [command]`, or `<command> --help` for a command that is not an MCP tool. */
+async function help(topic: string | undefined) {
+  const { HELP, COMMAND_HELP } = await import("./cli/help.ts");
+  const tools = await import("./tool-cli.ts");
+  const tool = topic === undefined ? undefined : tools.TOOL_COMMANDS.get(topic);
+  if (tool) return void process.stdout.write(`${tools.toolHelp(tool)}\n`);
+  if (topic !== undefined && Object.hasOwn(COMMAND_HELP, topic)) return void process.stdout.write(`${COMMAND_HELP[topic]}\n`);
+  if (topic !== undefined && command === "help") throw new Error(`Unknown command "${topic}". Run \`openmerit help\`.`);
+  process.stdout.write(`${HELP}\n`);
+}
+
 async function main() {
-  if (isHelp) return void process.stdout.write(`${HELP}\n`);
+  if (isHelp) return help(["help", "--help", "-h"].includes(command) ? rest[0] : command);
   if (isVersion) return void process.stdout.write(`${(await import("./update.ts")).packageVersion()}\n`);
   if (command === "mcp") return (await import("./mcp.ts")).serveMcp();
   if (command === "login") return loginCommand(rest);

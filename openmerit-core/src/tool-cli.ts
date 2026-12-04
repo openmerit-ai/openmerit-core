@@ -4,6 +4,7 @@
 // --input takes every argument at once. The command prints the tool's text, or with --json its
 // structured result, the same fields a coding agent gets.
 import { readFileSync } from "node:fs";
+import { section } from "./cli/help.ts";
 import { call, callTool, requireConnection } from "./client.ts";
 import { TOOLS } from "./server/tools.ts";
 
@@ -80,13 +81,13 @@ export function parseToolArgs(tool: Tool, args: string[]): { input: Record<strin
 
 export function toolHelp(tool: Tool): string {
   const props = properties(tool), needed = new Set(required(tool));
-  const lines = Object.entries(props).map(([key, property]) => {
+  const rows = Object.entries(props).map(([key, property]): [string, string] => {
     const kinds = types(property);
     const takes = kinds.includes("boolean") ? "" : kinds.includes("string") ? " <text>" : kinds.includes("number") ? " <number>" : " <json|@file|->";
-    return `  ${`${flag(key)}${takes}`.padEnd(30)} ${needed.has(key) ? "(required) " : ""}${property.description ?? ""}`;
+    return [`${flag(key)}${takes}`, `${needed.has(key) ? "(required) " : ""}${property.description ?? ""}`];
   });
-  return [`openmerit ${commandName(tool.name)}: ${tool.title.replace(/^OpenMerit: /, "")} (MCP tool ${tool.name})`, "", tool.description, "",
-    "Options:", ...lines, `  ${"--input <json|@file|->".padEnd(30)} Every argument as one JSON object; flags override it`, `  ${"--json".padEnd(30)} Print the structured result instead of the text`].join("\n");
+  return [`openmerit ${commandName(tool.name)}: ${tool.title.replace(/^OpenMerit: /, "")} (MCP tool ${tool.name})`, tool.description,
+    section("Options", [...rows, ["--input <json|@file|->", "Every argument as one JSON object; flags override it"], ["--json", "Print the structured result instead of the text"]])].join("\n\n");
 }
 
 /** Runs a tool command against the server the CLI uses. */

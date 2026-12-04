@@ -31,12 +31,15 @@ test("a secret typed at a terminal prompt is not echoed", async () => {
   assert.ok(!shown.includes("sk-typed-secret"), shown);
 });
 
-test("--help after a command prints the usage instead of failing", () => {
+test("each command's --help, and help <command>, print that command's help", () => {
   const home = mkdtempSync(join(tmpdir(), "openmerit-help-"));
-  for (const args of [["setup", "--help"], ["connect", "-h"]]) {
-    const out = execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", env: { ...process.env, OPENMERIT_HOME: home, OPENMERIT_NO_UPDATE_CHECK: "1" } });
-    assert.match(out, /Setup options/);
-  }
+  const run = (...args: string[]) => execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", env: { ...process.env, OPENMERIT_HOME: home, OPENMERIT_NO_UPDATE_CHECK: "1", OPENMERIT_TELEMETRY: "0" } });
+  assert.match(run("setup", "--help"), /--no-register-mcp/);
+  assert.match(run("connect", "-h"), /--api-key-env/);
+  assert.match(run("help", "server"), /^Usage:\n {2}openmerit server /m);
+  assert.match(run("server", "stop", "--help"), /--port <n>/, "server stop --help shows help rather than stopping the server");
+  assert.ok(!run("help").includes("\u001b["), "no color when stdout is not a terminal");
+  assert.throws(() => run("help", "bogus"), /Unknown command "bogus"/);
 });
 
 test("setup registers openmerit mcp with the claude on PATH, leaves an existing entry alone, and says how to get a server", () => {
