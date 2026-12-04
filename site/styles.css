@@ -84,10 +84,10 @@ svg { display: block; }
 .skip-link { position: fixed; top: 12px; left: 12px; transform: translateY(-150%); z-index: 10; background: var(--ink); color: var(--paper); padding: 10px 20px; }
 .skip-link:focus { transform: translateY(0); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-/* The mark's feet sit on the wordmark's baseline. Its drawing leaves 3/28 of its width empty on the right, so
-   a 6px gap looks like 9px, and its ink ends 7% of its height above its box, which the shift takes back. */
-.brand { display: inline-flex; align-items: baseline; gap: 6px; }
-.brand-mark { width: 30px; height: 30px; flex: none; transform: translateY(7%); }
+/* The mark is centered on the wordmark's middle. Its drawing leaves 3/28 of its width empty on the right,
+   so a 6px gap looks like 9px. */
+.brand { display: inline-flex; align-items: center; gap: 6px; }
+.brand-mark { width: 30px; height: 30px; flex: none; }
 .brand > span { font-size: 23px; letter-spacing: -1.15px; font-weight: 500; }
 h2 > span { color: var(--muted); }
 code { font-family: var(--mono); }
@@ -362,7 +362,7 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-page ::selection { background: color-mix(in srgb, var(--docs-accent) 32%, var(--paper)); }
 
 /* The logo exactly as the site's header draws it, in a 3rem row that lines up with the phone menu button. */
-.docs-logo { position: relative; height: 3rem; flex-wrap: wrap; align-content: center; color: var(--ink); }
+.docs-logo { position: relative; height: 3rem; color: var(--ink); }
 .docs-page-logo { display: none; }
 
 /* Sidebar */
