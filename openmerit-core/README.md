@@ -121,25 +121,37 @@ A minimal eval that reports its own results, run as `node evals/classify.mjs`. I
 ```js
 import { readFileSync, writeFileSync } from "node:fs";
 
-const only = (process.env.OPENMERIT_ITEMS ?? "").split(",").filter(Boolean);
-const tickets = readFileSync("evals/tickets.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line))
-  .filter(ticket => only.length === 0 || only.includes(ticket.id));
+const env = process.env;
+const wanted = (env.OPENMERIT_ITEMS ?? "").split(",");
+const only = wanted.filter(Boolean);
+const tickets = readFileSync("evals/tickets.jsonl", "utf8")
+  .trim().split("\n").map(line => JSON.parse(line))
+  .filter(ticket => !only.length || only.includes(ticket.id));
 
 const items = [];
 for (const ticket of tickets) {
-  const response = await fetch(`${process.env.OPENAI_BASE_URL}/chat/completions`, {
+  const prompt = "Answer billing, bug or other: "
+    + `which queue gets this ticket?\n\n${ticket.text}`;
+  const url = `${env.OPENAI_BASE_URL}/chat/completions`;
+  const response = await fetch(url, {
     method: "POST",
-    headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "content-type": "application/json" },
+    headers: {
+      authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      "content-type": "application/json",
+    },
     body: JSON.stringify({
-      model: process.env.OPENMERIT_MODEL,
-      messages: [{ role: "user", content: `Answer billing, bug or other: which queue gets this ticket?\n\n${ticket.text}` }],
+      model: env.OPENMERIT_MODEL,
+      messages: [{ role: "user", content: prompt }],
     }),
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`); // exits non-zero: the run fails
-  const answer = (await response.json()).choices[0].message.content.trim().toLowerCase();
+  // A non-zero exit fails the run.
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const { choices } = await response.json();
+  const reply = choices[0].message.content;
+  const answer = reply.trim().toLowerCase();
   items.push({ id: ticket.id, pass: answer === ticket.queue });
 }
-writeFileSync(process.env.OPENMERIT_RESULT, JSON.stringify({ items }));
+writeFileSync(env.OPENMERIT_RESULT, JSON.stringify({ items }));
 ```
 
 ## Updates
@@ -222,9 +234,9 @@ Removing `~/.openmerit` deletes the CLI's sign-in, the harness connection and Ch
 
 ```sh
 npm ci
-npm run check            # strict typecheck and the CLI's tests (fakes only; no paid calls)
-npm run test:server      # the server's tests, each on a local Rivet engine (about 2.5 minutes)
-npm run build:catalogue  # maintainers: regenerate data/catalogue.json from OpenRouter and Epoch
+npm run check            # strict typecheck and the CLI's tests; fakes, no paid calls
+npm run test:server      # the server's tests on local Rivet engines, about 2.5 minutes
+npm run build:catalogue  # maintainers: rebuild data/catalogue.json (OpenRouter, Epoch)
 npm run build && npm pack
 ```
 

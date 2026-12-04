@@ -82,12 +82,16 @@ export async function buildDocs(root: string): Promise<void> {
   };
   md.renderer.rules.fence = (tokens, at) => {
     const token = tokens[at]!, lang = token.info.trim().split(/\s+/)[0] ?? '';
-    return `<div class="docs-code"><pre${lang ? ` data-lang="${escape(lang)}"` : ''}><code${lang ? ` class="language-${escape(lang)}"` : ''}>${highlight(token.content.replace(/\n$/, ''), lang)}</code></pre></div>\n`;
+    return `<div class="docs-code"><pre${lang ? ` data-lang="${escape(lang)}"` : ''}><code${lang ? ` class="language-${escape(lang)}"` : ''}>${codeLines(token.content.replace(/\n$/, ''), lang)}</code></pre></div>\n`;
   };
   // As the Rex docs do for `rex`: the command name in inline code takes the code's function color.
   md.renderer.rules.code_inline = (tokens, at) => {
-    const code = escape(tokens[at]!.content);
-    return `<code>${code.replace(/^openmerit(?=\s|$)/, '<span class="tok-fn">openmerit</span>')}</code>`;
+    // Each word stays whole, so a flag such as --no-browser never breaks at its hyphen; a long one still may.
+    const words = tokens[at]!.content.split(' ').map((word, index) => {
+      const kind = [index === 0 && word === 'openmerit' ? 'tok-fn' : '', word.length > 1 && word.length <= 32 ? 'nobr' : ''].filter(Boolean).join(' ');
+      return kind ? `<span class="${kind}">${escape(word)}</span>` : escape(word);
+    });
+    return `<code>${words.join(' ')}</code>`;
   };
 
   for (const page of pages) {
@@ -143,6 +147,53 @@ const chevron = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stro
 const span = (kind: string, text: string) => `<span class="tok-${kind}">${escape(text)}</span>`;
 const JS_KEYWORDS = new Set(['import', 'from', 'export', 'const', 'let', 'var', 'for', 'of', 'in', 'await', 'async', 'if', 'else', 'throw', 'new', 'return', 'function', 'true', 'false', 'null', 'undefined']);
 
+const SHELL = ['sh', 'bash', 'shell', 'console', ''];
+/** Longest shell line, in characters, that fits a code panel at the docs' widest measure. */
+const SHELL_WIDTH = 62;
+
+/** Splits a long shell comment into several, at spaces. */
+function fold(comment: string): string[] {
+  const indent = comment.match(/^\s*/)![0], lines: string[] = [];
+  for (const word of comment.trim().replace(/^#\s*/, '').split(' ')) {
+    const last = lines.length - 1;
+    if (last >= 0 && `${lines[last]} ${word}`.length <= SHELL_WIDTH) lines[last] += ` ${word}`;
+    else lines.push(`${indent}# ${word}`);
+  }
+  return lines;
+}
+
+/**
+ * Lays out a code block so it never scrolls sideways. In shell, a comment after a command moves to its own
+ * line above it, and a long command breaks before its flags with a backslash, so it still runs when copied.
+ * Each line is its own span, which the stylesheet wraps with a hanging indent on narrow screens.
+ */
+export function codeLines(code: string, lang: string): string {
+  const lines = SHELL.includes(lang) ? code.split('\n').flatMap(line => {
+    const at = line.search(/\s#/);
+    const command = at < 0 ? line : line.slice(0, at).trimEnd(), comment = at < 0 ? [] : fold(line.slice(at).trim());
+    if (line.trimStart().startsWith('#')) return fold(line);
+    if (!command.trim()) return [line];
+    const broken: string[] = [];
+    for (const part of command.split(/ (?=--?[A-Za-z])/)) {
+      const last = broken.length - 1;
+      if (last >= 0 && `${broken[last]} ${part} \\`.length > SHELL_WIDTH) broken.push(`  ${part}`);
+      else if (last >= 0) broken[last] += ` ${part}`;
+      else broken.push(part);
+    }
+    return [...comment, ...broken.map((each, index) => index < broken.length - 1 ? `${each} \\` : each)];
+  }) : code.split('\n');
+  const commented = SHELL.includes(lang) && lines.some(line => line.trimStart().startsWith('#'));
+  let previous = '';
+  return lines.map(line => {
+    const indent = Math.min(4, Math.floor((line.match(/^ */)?.[0].length ?? 0) / 2));
+    // In a commented block each step, its comment and its command, gets a little air above it.
+    const startsStep = commented && previous && !previous.trimStart().startsWith('#') && !previous.endsWith('\\') && !/^\s/.test(line);
+    const gap = startsStep ? ' gap' : '';
+    previous = line;
+    return `<span class="line${indent ? ` i${indent}` : ''}${gap}">${highlight(line, lang)}\n</span>`;
+  }).join('');
+}
+
 /** Colors code at build time, so the page needs no highlighter: shell and JavaScript, the README's languages. */
 export function highlight(code: string, lang: string): string {
   if (lang === 'js' || lang === 'ts' || lang === 'javascript' || lang === 'typescript') {
@@ -157,12 +208,13 @@ export function highlight(code: string, lang: string): string {
         return escape(space ?? '');
       });
   }
-  if (!['sh', 'bash', 'shell', 'console', ''].includes(lang)) return escape(code);
+  if (!SHELL.includes(lang)) return escape(code);
   return code.split('\n').map(line => {
     // A comment starts at a # that begins the line or follows a space.
     const at = line.search(/(^|\s)#/), hash = at < 0 ? -1 : line.indexOf('#', at);
     const command = hash < 0 ? line : line.slice(0, hash), comment = hash < 0 ? '' : line.slice(hash);
-    let first = true;
+    // An indented line continues the command above it, so its first word is an argument.
+    let first = !/^\s/.test(line);
     const body = command.replace(/("(?:\\.|[^"\\])*"|'[^']*')|(\s+)|(\|\||&&|[|;>])|(--?[A-Za-z][\w-]*(?:=\S*)?)|(\$\w+|\$\{[^}]*\})|(\S+)/g,
       (_all, string?: string, space?: string, operator?: string, flag?: string, variable?: string, word?: string) => {
         if (space) return space;

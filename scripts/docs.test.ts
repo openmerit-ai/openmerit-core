@@ -29,6 +29,17 @@ test('live pages keep valid links, unique section IDs and device-driven appearan
   }
 });
 
+test('every docs code line fits its panel at desktop widths, so no code block scrolls sideways', () => {
+  // A panel holds 63 characters of code at 1024px and wider; shell lines are laid out to 62 by codeLines.
+  const unescape = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  for (const page of pages.filter(each => docsPages.includes(each.url))) {
+    for (const match of page.text.matchAll(/<span class="line[^"]*">([\s\S]*?)\n<\/span>/g)) {
+      const line = unescape(match[1] ?? '');
+      assert.ok(line.length <= 63, `${page.url}: ${line.length} characters: ${line}`);
+    }
+  }
+});
+
 test('the docs are the README, one ## section per page, linking each other rather than GitHub', async () => {
   const readme = await readFile(join(root, 'openmerit-core/README.md'), 'utf8');
   const headings = [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1] ?? '');
