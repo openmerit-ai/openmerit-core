@@ -285,8 +285,6 @@ function render(page: Page): string {
   <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/geist-serif.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css?v=20261206-docs">
-  <style>@view-transition { navigation: auto; }</style>
-  <script type="speculationrules">{"prerender": [{"where": {"href_matches": "/docs/*"}, "eagerness": "moderate"}]}</script>
 </head>
 <body class="docs-page">
   <a class="skip-link" href="#main">Skip to content</a>
