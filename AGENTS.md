@@ -46,7 +46,7 @@ Write new first-party code, tests and tooling in TypeScript; do not add `.js`, `
 
 # Documentation maintenance
 
-The `openmerit` package's documentation is `openmerit-core/README.md`; `docs/` holds the memo source and the website's `site-*` maintenance notes. `scripts/build-site.ts` builds the protected memo via `scripts/build-memo.mjs` and the browser scripts. Do not edit generated memo or private content files, or maintain a second copy of an article in website code.
+The `openmerit` package's documentation is `openmerit-core/README.md`, which `scripts/build-docs.ts` also publishes as openmerit.ai/docs/ (a new `##` section needs a place in `docsGroups` in `demo/public-site.ts`); `docs/` holds the memo source and the website's `site-*` maintenance notes. `scripts/build-site.ts` builds the protected memo via `scripts/build-memo.mjs` and the browser scripts. Do not edit generated memo or private content files, or maintain a second copy of an article in website code.
 
 Do not make public claims about the project's licensing or source availability until the user explicitly authorizes that positioning. Preserve the legal license file and package metadata.
 

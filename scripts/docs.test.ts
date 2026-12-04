@@ -4,10 +4,10 @@ import {readFile, stat, readdir} from 'node:fs/promises';
 import {join, resolve, dirname} from 'node:path';
 import MarkdownIt from 'markdown-it';
 import {memo} from './memo.config.ts';
-import {contentPages} from '../demo/public-site.ts';
+import {contentPages, docsPages} from '../demo/public-site.ts';
 
 const root = resolve(import.meta.dirname, '..'), site = join(root, 'site');
-const pages = await Promise.all(['/', '/memo/', ...contentPages].map(async url => ({url, text: await readFile(join(site, url, 'index.html'), 'utf8')})));
+const pages = await Promise.all(['/', '/memo/', ...contentPages, ...docsPages].map(async url => ({url, text: await readFile(join(site, url, 'index.html'), 'utf8')})));
 
 test('live pages keep valid links, unique section IDs and device-driven appearance', async () => {
   for (const page of pages) {
@@ -20,13 +20,25 @@ test('live pages keep valid links, unique section IDs and device-driven appearan
     for (const match of page.text.matchAll(/(?:href|src)="([^"]+)"/g)) {
       const url = new URL(match[1]!.replaceAll('&amp;', '&'), `https://openmerit.ai${page.url}`);
       if (url.origin !== 'https://openmerit.ai') continue;
-      assert.ok(!/^\/(docs|demo|engineering)(\/|$)/.test(url.pathname), `${page.url}: retired link ${url.pathname}`);
+      assert.ok(!/^\/(demo|engineering)(\/|$)/.test(url.pathname), `${page.url}: retired link ${url.pathname}`);
       let path = join(site, decodeURIComponent(url.pathname));
       const info = await stat(path);
       if (info.isDirectory()) path = join(path, 'index.html');
       if (url.hash && path.endsWith('.html')) assert.ok((await readFile(path, 'utf8')).includes(`id="${decodeURIComponent(url.hash.slice(1))}"`), `${page.url}: ${url.href}`);
     }
   }
+});
+
+test('the docs are the README, one ## section per page, linking each other rather than GitHub', async () => {
+  const readme = await readFile(join(root, 'openmerit-core/README.md'), 'utf8');
+  const headings = [...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]);
+  const docs = pages.filter(page => docsPages.includes(page.url));
+  for (const heading of headings) assert.ok(docs.some(page => page.text.includes(`<h1>${heading}</h1>`)), heading);
+  assert.match(docs.find(page => page.url === '/docs/install/')!.text, /npm install -g openmerit/);
+  for (const page of docs) {
+    assert.ok(!/href="https:\/\/github\.com\/[^"]*\/(README|CHANGELOG)\.md#/.test(page.text.replace(/<p class="docs-foot">[\s\S]*?<\/p>/, '')), `${page.url} links a README heading on GitHub`);
+  }
+  assert.ok(docs.find(page => page.url === '/docs/mcp/')!.text.includes('href="/docs/client-commands/"'));
 });
 
 test('memo publishes only its gate, not the protected article or Markdown', async () => {
