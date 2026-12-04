@@ -158,7 +158,8 @@ function description(page: Page): string {
   return sentence.length > 200 ? `${sentence.slice(0, 197).replace(/\s+\S*$/, '')}…` : sentence;
 }
 
-const mark = '<svg viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 27V13a11 11 0 0 1 22 0v14M8 27V13a6 6 0 0 1 12 0v14M14 16v11"/></svg>';
+// The site's logo as the header draws it: the mark and the wordmark.
+const logo = '<svg class="brand-mark" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 27V13a11 11 0 0 1 22 0v14M8 27V13a6 6 0 0 1 12 0v14M14 16v11"/></svg><span>openmerit</span>';
 const linkIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5a2.8 2.8 0 0 0 4 0l2.2-2.2a2.8 2.8 0 0 0-4-4l-.7.7"/><path d="M9.5 6.5a2.8 2.8 0 0 0-4 0L3.3 8.7a2.8 2.8 0 0 0 4 4l.7-.7"/></svg>';
 const searchIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.5 10.5 3.25 3.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const agentIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.5l-2 9"/></svg>';
@@ -289,11 +290,11 @@ function render(page: Page): string {
 </head>
 <body class="docs-page">
   <a class="skip-link" href="#main">Skip to content</a>
-  <a class="docs-logo docs-page-logo" href="/docs/" aria-label="OpenMerit docs">${mark}</a>
+  <a class="brand docs-logo docs-page-logo" href="/docs/" aria-label="OpenMerit docs">${logo}</a>
   <button class="docs-menu-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="docs-sidebar" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path class="bar-top" d="M3.5 7.25h13"/><path class="bar-bottom" d="M3.5 12.75h13"/></svg></button>
   <aside id="docs-sidebar" class="docs-sidebar">
     <div class="docs-sidebar-scroll">
-      <a class="docs-logo" href="/docs/" aria-label="OpenMerit docs">${mark}</a>
+      <a class="brand docs-logo" href="/docs/" aria-label="OpenMerit docs">${logo}</a>
       <button class="docs-search-trigger" type="button" hidden>${searchIcon}<span>Search</span><kbd>⌘K</kbd></button>
       <nav class="docs-nav" aria-label="Documentation">
 ${nav}      </nav>
