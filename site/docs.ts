@@ -295,9 +295,19 @@ if (trigger) {
     dialog.close();
     go(new URL(url, location.href));
   };
+  // The box centers on the article's text column rather than the window, so it sits over what it searches.
+  const place = () => {
+    const main = document.querySelector<HTMLElement>('#main');
+    if (!main) return;
+    const box = main.getBoundingClientRect(), style = getComputedStyle(main);
+    const left = box.left + parseFloat(style.paddingLeft), right = box.right - parseFloat(style.paddingRight);
+    dialog.style.setProperty('--search-center', `${Math.round((left + right) / 2)}px`);
+  };
+  addEventListener('resize', () => { if (dialog.open) place(); }, {passive: true});
   const open = () => {
     if (dialog.open) { input.select(); return; }
     void load();
+    place();
     dialog.showModal();
     input.select();
   };
