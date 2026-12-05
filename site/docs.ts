@@ -225,7 +225,7 @@ if (trigger) {
   const dialog = document.createElement('dialog');
   dialog.className = 'docs-search';
   dialog.setAttribute('aria-label', 'Search the docs');
-  dialog.innerHTML = `<div class="docs-search-box"><div class="docs-search-field">${trigger.querySelector('svg')!.outerHTML}<input type="search" placeholder="Search" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="docs-search-results"><button type="button" class="docs-search-close" aria-label="Close search">esc</button></div><div id="docs-search-results" class="docs-search-results" role="listbox"></div><p class="docs-search-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span>Pages and MCP tools</span></p></div>`;
+  dialog.innerHTML = `<div class="docs-search-box"><div class="docs-search-field">${trigger.querySelector('svg')!.outerHTML}<input type="search" placeholder="Search" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="docs-search-results"><button type="button" class="docs-search-close" aria-label="Close search">esc</button></div><div id="docs-search-results" class="docs-search-results" role="listbox"></div></div>`;
   document.body.append(dialog);
   const input = dialog.querySelector('input')!, list = dialog.querySelector<HTMLElement>('.docs-search-results')!;
   let entries: Entry[] | null = null, loading: Promise<Entry[]> | null = null, results: Entry[] = [], active = 0;
