@@ -1,38 +1,36 @@
 # OpenMerit social sharing image
 
-This is the shared default image for the homepage and the memo. Scout's former dedicated card was removed with Scout on 10 November 2026.
+This is the shared default image for the homepage, the docs, the memo and the other public pages.
 
-Final asset: `site/assets/openmerit-og-v1.png` (1200 × 630 pixels, PNG).
+Final asset: `site/assets/openmerit-og-v2.png` (1200 × 630 pixels, PNG). It replaced `openmerit-og-v1.png` (“Good models prove themselves in the work.” over the miniature workshop) on 5 December 2026; the new file name avoids stale social-preview caches.
 
-Primary-domain URL: https://openmerit.ai/assets/openmerit-og-v1.png. See the [domain migration status](site-domain-migration.md) for activation and cutover verification.
+Primary-domain URL: https://openmerit.ai/assets/openmerit-og-v2.png. See the [domain migration status](site-domain-migration.md) for activation and cutover verification.
 
-Created with the built-in imagegen tool using the existing diverse miniature workshop as a style reference. The only visible text is “Good models prove themselves in the work.” The card features three diverse makers comparing and measuring tools at a wooden bench, plus the workshop spaniel.
+## Layout
 
-Generated source: `/Users/lazim/.codex/generated_images/01a0c9d4-a3f3-7e12-aa03-2b46f42b5e83/exec-8fc3a2d5-2824-4104-b8d7-efc42a007635.png`.
+The card follows the split layout of the Rex card (superlogical.com/rex): two rounded panels on a `#fdfcf9` ground, 14 px apart and 14 px from the edges.
 
-Exported to the standard card dimensions with `sips`; no manual compositing, text additions, or aesthetic edits. The source is retained unchanged.
+- Left panel (600 px wide, `#efeee9`, 28 px corners): the OpenMerit mark in `#f8f7f4` on a 104 px sage tile (`#6f8159` to `#4e5d3f`, 26 px corners) at the top left, and the only text, “Find, eval & tune models”, at the bottom left in Geist Sans 86 px with −0.045em tracking: “Find, eval” in medium `#1f201d`, “& tune models” in regular `#6b6d64`.
+- Right panel (28 px corners): the illustration below, scaled to 584 px wide and cropped by the panel.
 
-The HTML declares the absolute image URL, MIME type, dimensions, and alt text through Open Graph metadata, along with a large-image Twitter card. The versioned image filename avoids collisions with prior social-preview caches.
+The card was laid out in HTML with the site's Geist font and captured at 1200 × 630 with `agent-browser screenshot`, so the text is typeset, not generated.
 
-Deployed through Cloudflare on 2026-09-22, version `4e5bf82e-1753-4c61-b10c-3129f20df7bd`. Verified HTTP 200, `image/png`, 1200 × 630 dimensions, and live Open Graph/Twitter metadata. HTML on both domains and the image match the local files. Requests using Facebook and Twitter crawler user agents also returned the correct HTML and image.
+## Illustration
 
-## Exact generation prompt
+Generated with Amp's Painter tool from the prompt below (1227 × 1282 source), with no edits other than the crop. It keeps the miniature workshop style of the previous card and stands for the product: candidates lined up on the bench (find), weighed on the scale (eval), a loupe and screwdriver for adjustment (tune), and a green ribbon on the chosen one.
 
-Use case: ads-marketing.
-Asset type: Open Graph social sharing image for the OpenMerit website. Final composition 1200 × 630 pixels, wide 1.90476:1 aspect ratio.
-Input image 1: visual style and character reference from our existing website, not a screenshot to imitate. Recompose this workshop artwork into the finished social card described below.
+> Square-ish illustration (about 1:1.05, portrait-leaning) for the right panel of a website social card for OpenMerit, a tool that finds, evaluates and tunes AI models. No text, letters, numbers, logos or UI anywhere.
+>
+> Style: photographic handcrafted miniature diorama, like a carefully made tilt-shift scale model: natural adult proportions, worn wood, linen aprons, tiny brass tools, soft diffuse daylight, realistic quiet contact shadows. Warm and crafted, not plastic toys, not cartoon.
+>
+> Background: a smooth, soft vertical gradient in muted sage greens, from pale sage #dfe5d3 at the top to a deeper olive-sage #8c9a78 at the bottom, seamless studio backdrop, no walls or scenery.
+>
+> Scene, metaphor for find → eval → tune: one adult miniature maker (a woman in a linen apron with sleeves rolled up) stands at a small, modest wooden workbench. On the bench, a row of five small, different hand-made brass-and-wood instruments (like tiny engines or clockwork modules) are lined up as candidates. She holds one up to a polished brass balance scale in the middle of the bench to weigh it against a small stack of brass weights; a jeweller's loupe and a tiny screwdriver for fine adjustment rest beside it, with a small open notebook. One candidate at the end of the row has a tiny green ribbon tag tied to it, marking the chosen one. Compact, centred composition with generous breathing room around it, the whole bench and figure fully in frame, nothing cropped.
+>
+> Constraints: no text, no screens, no glowing effects, sparkles, robots, neural-network graphics, or blue/purple tech gradients.
 
-Create a beautifully restrained editorial card with just ONE exact headline and a tactile miniature workshop illustration. Match the reference's photographic handcrafted miniature aesthetic closely: natural adult proportions, carefully crafted small figures, worn wood, linen aprons, tiny brass tools, realistic quiet contact shadows, soft diffuse daylight. Keep its warmth and craft, without making the figures look like plastic toys or cartoons.
+## Metadata
 
-Background: one seamless flat warm paper color #f8f7f4 throughout, with no visible rectangular image background, gradients, borders or frame.
-Typography: crisp, plain neo-grotesk sans serif like Inter, regular/medium weight, warm charcoal #30312d. Large and confidently typeset, not bold, with slightly tight tracking. Left-align the headline near x=68, y=54 in the 1200×630 composition. It occupies the upper third and must remain highly legible at thumbnail size.
-Text (verbatim, and the ONLY text anywhere in the image):
-"Good models prove themselves in the work."
-Set it on exactly these two lines:
-Good models prove
-themselves in the work.
-Include the final period. No quotation marks. No additional text, logos, brand name, URL, labels, fake lettering or watermark.
+The HTML declares the absolute image URL, MIME type, dimensions and alt text through Open Graph metadata, along with a large-image Twitter card. The alt text is “Find, eval & tune models. A miniature maker weighs candidate brass engines on a balance scale at a wooden workbench.”
 
-Illustration: a fresh, compact arrangement from the same workshop, in the lower portion of the card (approximately y=275 to y=580), with generous breathing room separating it from the headline. Three diverse adult miniature makers thoughtfully testing and comparing hand tools at a long, modest wooden workbench: an East Asian man measuring with calipers on the left, an older South Asian man with gray beard and glasses comparing two wooden hand planes near the middle, and a Black woman with a natural bun making a note in an open notebook on the right. Their faces, fabric and materials should have the same nuanced miniature craftsmanship as the reference. Include the small brass balance scale on the bench and the resting spaniel underneath. Natural, slightly asymmetric spacing and different poses; ordinary skilled colleagues. The whole miniature scene should span most of the card's width, about x=74 to x=1126, keeping all heads, feet and bench legs within the frame. Do not crop the people. The ground is the same warm paper as the background, with only delicate contact shadows. Do not add workshop walls or scenery.
-
-Constraints: exact text and only that text. Strong, simple hierarchy. No badges, UI, buttons, icons, technical diagrams, glowing effects, sparkles, purple/blue tech gradients, floating ornaments, shiny 3D marketing shapes, childish characters or generic corporate illustration. Quiet and intentional, consistent with the attached miniature workshop.
+Not yet deployed: the live site serves v1 until the next deploy.
