@@ -129,25 +129,55 @@ const setupPage = (signal: AbortSignal) => {
       const x = .3 * em + .5, r = .6 * em - .5, top = item.offsetTop, elbow = top + .92 * em - .5, end = 1.05 * em;
       return {x, r, top, elbow, end, length: elbow - r - top + Math.PI * r / 2 + end - x - r};
     };
-    let shown = -1, moving = 0;
-    const slide = (from: number, to: number) => {
-      const a = branch(from), b = branch(to);
+    // The worm runs along one route, from the branch it left (origin) to the one it heads for (goal);
+    // head and tail are lengths along that route. Scrolling to a far section passes the ones between,
+    // so the goal can change mid-move: while the head is still on the trunk, the route bends to the new
+    // goal and the worm keeps going from where it is; once the head is in a branch, the next move waits.
+    let shown = -1, frame = 0, origin = -1, goal = -1, head = 0, tail = 0, waiting = -1;
+    const routeTo = (to: number) => {
+      const a = branch(origin), b = branch(to);
       trail.setAttribute('d', `M${a.end} ${a.elbow}H${a.x + a.r}A${a.r} ${a.r} 0 0 1 ${a.x} ${a.elbow - a.r}V${a.top}V${b.top}V${b.elbow - b.r}A${b.r} ${b.r} 0 0 0 ${b.x + b.r} ${b.elbow}H${b.end}`);
-      const total = trail.getTotalLength(), duration = 360 + Math.min(320, Math.abs(b.top - a.top) * 1.5);
-      const ease = (t: number) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      return {total: trail.getTotalLength(), arrive: b.length};
+    };
+    // How far the routes from origin to two goals run together before they part.
+    const shared = (one: number, other: number) => {
+      const a = branch(origin), b = branch(one), c = branch(other);
+      if (b.top > a.top && c.top > a.top) return a.length + Math.min(b.elbow - b.r, c.elbow - c.r) - a.top;
+      if (b.top < a.top && c.top < a.top) return a.length + a.top - Math.max(b.top, c.top);
+      return a.length;
+    };
+    const inOut = (t: number) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+    const out = (t: number) => 1 - (1 - t) ** 3;
+    const slide = (from: number, to: number) => {
+      const bending = frame !== 0;
+      if (bending && head > shared(goal, to)) { waiting = to; return; }
+      if (!bending) { origin = from; head = branch(from).length; tail = 0; }
+      goal = to; waiting = -1;
+      const {total, arrive} = routeTo(to), head0 = head, tail0 = tail;
+      // A fresh move eases in with the tail held back; a bent one carries on at speed.
+      const ease = bending ? out : inOut, lag = bending && tail0 > 0 ? 0 : .25;
+      const duration = 320 + Math.min(400, (total - arrive - tail0) * 1.6);
       const span = (t: number, start: number, stop: number) => ease(Math.min(1, Math.max(0, (t - start) / (stop - start))));
       const started = performance.now();
       toc.classList.add('is-moving');
-      cancelAnimationFrame(moving);
-      const step = (now: number) => {
-        const t = Math.min(1, (now - started) / duration);
-        const head = a.length + (total - a.length) * span(t, 0, .75), tail = (total - b.length) * span(t, .25, 1);
+      cancelAnimationFrame(frame);
+      const draw = (t: number) => {
+        head = head0 + (total - head0) * span(t, 0, .75);
+        tail = tail0 + (total - arrive - tail0) * span(t, lag, 1);
         trail.style.strokeDasharray = `${head - tail} ${total}`;
         trail.style.strokeDashoffset = String(-tail);
-        if (t < 1) moving = requestAnimationFrame(step);
+      };
+      // Drawn at once, so the new route never shows for a frame with the last move's dash.
+      draw(0);
+      const step = (now: number) => {
+        const t = Math.min(1, (now - started) / duration);
+        draw(t);
+        if (t < 1) { frame = requestAnimationFrame(step); return; }
+        frame = 0;
+        if (waiting >= 0 && waiting !== goal) slide(goal, waiting);
         else toc.classList.remove('is-moving');
       };
-      moving = requestAnimationFrame(step);
+      frame = requestAnimationFrame(step);
     };
     const mark = () => {
       const line = innerHeight * .3;
