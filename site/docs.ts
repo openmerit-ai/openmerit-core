@@ -234,8 +234,6 @@ if (trigger) {
     const link = document.querySelector(`.docs-nav a[href="${new URL(url, location.href).pathname}"]`);
     return link?.closest('.docs-group')?.querySelector('h2')?.textContent ?? '';
   };
-  // With nothing typed, search offers a few starting points instead of an empty box.
-  const suggestions = ['connect codex', 'server start', 'openmerit_recommend', 'eval command', 'telemetry'];
 
   const escape = (text: string) => text.replace(/[&<>"]/g, char => `&#${char.charCodeAt(0)};`);
   const words = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -267,11 +265,7 @@ if (trigger) {
   const render = () => {
     const query = input.value.trim();
     input.setAttribute('aria-expanded', String(results.length > 0));
-    if (!query) {
-      input.removeAttribute('aria-activedescendant');
-      list.innerHTML = `<div class="docs-search-try"><p>Try</p>${suggestions.map(each => `<button type="button" data-query="${escape(each)}">${escape(each)}</button>`).join('')}</div>`;
-      return;
-    }
+    if (!query) { list.innerHTML = ''; input.removeAttribute('aria-activedescendant'); return; }
     if (!entries) { list.innerHTML = '<div class="docs-search-loading" aria-label="Loading"><i></i><i></i><i></i></div>'; return; }
     if (!results.length) { list.innerHTML = `<p class="docs-search-empty">No results for “${escape(query)}”</p>`; return; }
     let page = '';
@@ -337,8 +331,6 @@ if (trigger) {
     if (at >= 0 && at !== active) { active = at; list.querySelectorAll('.docs-search-item').forEach((each, index) => each.setAttribute('aria-selected', String(index === at))); input.setAttribute('aria-activedescendant', item!.id); }
   });
   list.addEventListener('click', event => {
-    const suggestion = (event.target as Element).closest<HTMLButtonElement>('.docs-search-try button');
-    if (suggestion) { input.value = suggestion.dataset.query ?? ''; input.focus(); run(); return; }
     const item = (event.target as Element).closest<HTMLAnchorElement>('.docs-search-item');
     if (item && !(event.metaKey || event.ctrlKey || event.shiftKey)) { event.preventDefault(); choose(item.getAttribute('href')!); }
   });
