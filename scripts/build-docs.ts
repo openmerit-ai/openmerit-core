@@ -284,7 +284,7 @@ function render(page: Page): string {
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/geist-serif.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=20261206-docs">
+  <link rel="stylesheet" href="/styles.css?v=20261207-docs">
 </head>
 <body class="docs-page">
   <a class="skip-link" href="#main">Skip to content</a>
