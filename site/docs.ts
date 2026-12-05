@@ -114,11 +114,49 @@ const setupPage = (signal: AbortSignal) => {
   const tocLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.docs-toc a'));
   if (tocLinks.length) {
     const headings = tocLinks.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1)))).filter((heading): heading is HTMLElement => !!heading);
+    // When the section changes, its green branch moves like a worm: it pulls back out of the old
+    // branch into the trunk, slides along it and grows out into the new one, head first, tail after.
+    const toc = tocLinks[0]!.closest<HTMLElement>('.docs-toc')!;
+    const worm = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    worm.classList.add('docs-toc-worm');
+    worm.setAttribute('aria-hidden', 'true');
+    const trail = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    worm.append(trail);
+    toc.append(worm);
+    // A branch as the CSS draws it: down the trunk from the item's top, round the curve, out to the text.
+    const branch = (at: number) => {
+      const item = tocLinks[at]!.closest('li')!, em = parseFloat(getComputedStyle(item).fontSize);
+      const x = .3 * em + .5, r = .6 * em - .5, top = item.offsetTop, elbow = top + .92 * em - .5, end = 1.05 * em;
+      return {x, r, top, elbow, end, length: elbow - r - top + Math.PI * r / 2 + end - x - r};
+    };
+    let shown = -1, moving = 0;
+    const slide = (from: number, to: number) => {
+      const a = branch(from), b = branch(to);
+      trail.setAttribute('d', `M${a.end} ${a.elbow}H${a.x + a.r}A${a.r} ${a.r} 0 0 1 ${a.x} ${a.elbow - a.r}V${a.top}V${b.top}V${b.elbow - b.r}A${b.r} ${b.r} 0 0 0 ${b.x + b.r} ${b.elbow}H${b.end}`);
+      const total = trail.getTotalLength(), duration = 360 + Math.min(320, Math.abs(b.top - a.top) * 1.5);
+      const ease = (t: number) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      const span = (t: number, start: number, stop: number) => ease(Math.min(1, Math.max(0, (t - start) / (stop - start))));
+      const started = performance.now();
+      toc.classList.add('is-moving');
+      cancelAnimationFrame(moving);
+      const step = (now: number) => {
+        const t = Math.min(1, (now - started) / duration);
+        const head = a.length + (total - a.length) * span(t, 0, .75), tail = (total - b.length) * span(t, .25, 1);
+        trail.style.strokeDasharray = `${head - tail} ${total}`;
+        trail.style.strokeDashoffset = String(-tail);
+        if (t < 1) moving = requestAnimationFrame(step);
+        else toc.classList.remove('is-moving');
+      };
+      moving = requestAnimationFrame(step);
+    };
     const mark = () => {
       const line = innerHeight * .3;
       let current = -1;
       headings.forEach((heading, at) => { if (heading.getBoundingClientRect().top < line) current = at; });
       if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = headings.length - 1;
+      if (current === shown) return;
+      if (shown >= 0 && current >= 0 && !reduced && toc.offsetParent) slide(shown, current);
+      shown = current;
       tocLinks.forEach((link, at) => link.classList.toggle('is-active', at === current));
     };
     addEventListener('scroll', mark, {passive: true, signal});

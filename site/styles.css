@@ -401,6 +401,12 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-toc .docs-nav-link:hover { color: var(--ink); }
 .docs-toc .docs-nav-link.is-active { color: var(--docs-here); }
 .docs-toc li:has(.is-active)::after { border-color: var(--docs-here); }
+/* While docs.ts slides the green branch between sections, it draws it alone. */
+.docs-toc { position: relative; }
+.docs-toc-worm { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; visibility: hidden; }
+.docs-toc-worm path { fill: none; stroke: var(--docs-here); stroke-width: 1; stroke-linecap: round; }
+.docs-toc.is-moving .docs-toc-worm { visibility: visible; }
+.docs-toc.is-moving li:has(.is-active)::after { border-color: var(--docs-rule); }
 .docs-toc code { font-size: .92em; }
 .docs-side-foot { position: sticky; bottom: 0; display: flex; gap: 1rem; margin-top: 1.5rem; padding: .5rem 0 2rem; background: var(--paper); font-size: .875rem; }
 .docs-side-foot::before { content: ""; position: absolute; inset-inline: 0; bottom: 100%; height: 1.5rem; background: linear-gradient(to bottom, transparent, var(--paper)); pointer-events: none; }
