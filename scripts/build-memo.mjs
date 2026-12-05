@@ -52,7 +52,7 @@ export async function buildMemo(root) {
     await readFile(join(root, 'site/memo.css'), 'utf8'),
   ].join('\n')).digest('hex').slice(0, 12);
   const image = 'https://openmerit.ai/assets/openmerit-og-v2.png';
-  const imageAlt = 'Find, eval & tune models. A miniature maker weighs candidate brass engines on a balance scale at a wooden workbench.';
+  const imageAlt = 'OpenMerit. Find, Eval & Tune Models. A coding agent asks OpenMerit for a cheaper model and gets candidates ranked by cases passed and cost.';
   const sharingMetadata = `  <meta name="description" content="${escape(memo.description)}">
   <link rel="canonical" href="https://openmerit.ai${memo.url}">
   <meta property="og:type" content="article">

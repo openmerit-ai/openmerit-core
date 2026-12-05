@@ -2,35 +2,23 @@
 
 This is the shared default image for the homepage, the docs, the memo and the other public pages.
 
-Final asset: `site/assets/openmerit-og-v2.png` (1200 × 630 pixels, PNG). It replaced `openmerit-og-v1.png` (“Good models prove themselves in the work.” over the miniature workshop) on 5 December 2026; the new file name avoids stale social-preview caches.
+Final asset: `site/assets/openmerit-og-v2.png` (1200 × 630 pixels, PNG). It replaced `openmerit-og-v1.png` (“Good models prove themselves in the work.” over a miniature workshop illustration) on 5 December 2026; the new file name avoids stale social-preview caches.
 
 Primary-domain URL: https://openmerit.ai/assets/openmerit-og-v2.png. See the [domain migration status](site-domain-migration.md) for activation and cutover verification.
 
 ## Layout
 
-The card follows the split layout of the Rex card (superlogical.com/rex): two rounded panels on a `#fdfcf9` ground, 14 px apart and 14 px from the edges.
+The card follows the split layout of the Rex card (superlogical.com/rex), mirrored so the text sits on the right: two panels on a `#fdfcf9` ground, 14 px apart. The left panel runs to the card's left, top and bottom edges with square corners; the right panel sits 14 px from the edges. It contains no generated imagery.
 
-- Left panel (600 px wide, `#efeee9`, 28 px corners): the OpenMerit mark in `#f8f7f4` on a 104 px sage tile (`#6f8159` to `#4e5d3f`, 26 px corners) at the top left, and the only text, “Find, eval & tune models”, at the bottom left in Geist Sans 86 px with −0.045em tracking: “Find, eval” in medium `#1f201d`, “& tune models” in regular `#6b6d64`.
-- Right panel (28 px corners): the illustration below, scaled to 584 px wide and cropped by the panel.
+- Right panel (560 px wide, `#efeee9`, 28 px corners): the OpenMerit mark alone, without a tile, in `#1f201d` at the top left, and the headline at the bottom left in Geist Sans 80 px with −0.045em tracking, on three lines: “OpenMerit.” in medium `#1f201d`, then “Find, Eval &” and “Tune Models.” in regular `#6b6d64`.
+- Left panel (612 px wide, square corners, a sage gradient): a light terminal window in Geist Mono, cropped by the panel's right and bottom edges under a subtle inner shadow drawn over the panel, so the white window does not end in a hard edge, whose title bar shows a stack of coding agent and ADE logos (Claude Code, Codex, Cursor, Amp, Google Antigravity, GitHub Copilot, Windsurf and OpenCode; Amp's is its current app icon from ampcode.com/favicon.svg, Antigravity's is `antigravity-color.svg` from Lobe Icons, and the rest are from `app/logos/`) to say the session could run in any of them. Kept short and set at about 16.5 px so it reads at thumbnail size: the user asks for a cheaper model for a summariser; the agent calls `openmerit_recommend` and `openmerit_result`, and gets four candidates by cases passed and cost per 1,000 runs, including the American open-weight `gpt-oss-120b`, with the current model (`claude-sonnet-5.5`) tagged “(now)” and the recommended one (`claude-haiku-5.5`) highlighted, then asks whether to switch; the user answers “yes” and the agent's `Update(summarise.ts)` switches the code to it.
 
-The card was laid out in HTML with the site's Geist font and captured at 1200 × 630 with `agent-browser screenshot`, so the text is typeset, not generated.
+The session is illustrative: the file and the pass counts are examples, not a recorded run. The models are real catalogue models (`openmerit-core/data/catalogue.json`), and each cost is its catalogue price for 1,000 runs of a typical summarisation case of 2,000 input and 200 output tokens; OpenMerit itself compares candidates by cost per item. Recheck these figures when catalogue prices change.
 
-## Illustration
-
-Generated with Amp's Painter tool from the prompt below (1227 × 1282 source), with no edits other than the crop. It keeps the miniature workshop style of the previous card and stands for the product: candidates lined up on the bench (find), weighed on the scale (eval), a loupe and screwdriver for adjustment (tune), and a green ribbon on the chosen one.
-
-> Square-ish illustration (about 1:1.05, portrait-leaning) for the right panel of a website social card for OpenMerit, a tool that finds, evaluates and tunes AI models. No text, letters, numbers, logos or UI anywhere.
->
-> Style: photographic handcrafted miniature diorama, like a carefully made tilt-shift scale model: natural adult proportions, worn wood, linen aprons, tiny brass tools, soft diffuse daylight, realistic quiet contact shadows. Warm and crafted, not plastic toys, not cartoon.
->
-> Background: a smooth, soft vertical gradient in muted sage greens, from pale sage #dfe5d3 at the top to a deeper olive-sage #8c9a78 at the bottom, seamless studio backdrop, no walls or scenery.
->
-> Scene, metaphor for find → eval → tune: one adult miniature maker (a woman in a linen apron with sleeves rolled up) stands at a small, modest wooden workbench. On the bench, a row of five small, different hand-made brass-and-wood instruments (like tiny engines or clockwork modules) are lined up as candidates. She holds one up to a polished brass balance scale in the middle of the bench to weigh it against a small stack of brass weights; a jeweller's loupe and a tiny screwdriver for fine adjustment rest beside it, with a small open notebook. One candidate at the end of the row has a tiny green ribbon tag tied to it, marking the chosen one. Compact, centred composition with generous breathing room around it, the whole bench and figure fully in frame, nothing cropped.
->
-> Constraints: no text, no screens, no glowing effects, sparkles, robots, neural-network graphics, or blue/purple tech gradients.
+The card was laid out in HTML with the site's Geist fonts and captured at 1200 × 630 with `agent-browser screenshot`, so all text is typeset.
 
 ## Metadata
 
-The HTML declares the absolute image URL, MIME type, dimensions and alt text through Open Graph metadata, along with a large-image Twitter card. The alt text is “Find, eval & tune models. A miniature maker weighs candidate brass engines on a balance scale at a wooden workbench.”
+The HTML declares the absolute image URL, MIME type, dimensions and alt text through Open Graph metadata, along with a large-image Twitter card. The alt text is “OpenMerit. Find, Eval & Tune Models. A coding agent asks OpenMerit for a cheaper model and gets candidates ranked by cases passed and cost.”
 
 Not yet deployed: the live site serves v1 until the next deploy.
