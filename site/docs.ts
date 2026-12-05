@@ -225,10 +225,17 @@ if (trigger) {
   const dialog = document.createElement('dialog');
   dialog.className = 'docs-search';
   dialog.setAttribute('aria-label', 'Search the docs');
-  dialog.innerHTML = `<div class="docs-search-box"><div class="docs-search-field">${trigger.querySelector('svg')!.outerHTML}<input type="search" placeholder="Search" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="docs-search-results"><button type="button" class="docs-search-close" aria-label="Close search">esc</button></div><div id="docs-search-results" class="docs-search-results" role="listbox"></div></div>`;
+  dialog.innerHTML = `<div class="docs-search-box"><div class="docs-search-field">${trigger.querySelector('svg')!.outerHTML}<input type="search" placeholder="Search" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="docs-search-results"><button type="button" class="docs-search-close" aria-label="Close search">esc</button></div><div id="docs-search-results" class="docs-search-results" role="listbox"></div><p class="docs-search-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span>Pages and MCP tools</span></p></div>`;
   document.body.append(dialog);
   const input = dialog.querySelector('input')!, list = dialog.querySelector<HTMLElement>('.docs-search-results')!;
   let entries: Entry[] | null = null, loading: Promise<Entry[]> | null = null, results: Entry[] = [], active = 0;
+  // Results carry the sidebar's breadcrumb, "Use / MCP", read from the sidebar itself.
+  const groupOf = (url: string) => {
+    const link = document.querySelector(`.docs-nav a[href="${new URL(url, location.href).pathname}"]`);
+    return link?.closest('.docs-group')?.querySelector('h2')?.textContent ?? '';
+  };
+  // With nothing typed, search offers a few starting points instead of an empty box.
+  const suggestions = ['connect codex', 'server start', 'openmerit_recommend', 'eval command', 'telemetry'];
 
   const escape = (text: string) => text.replace(/[&<>"]/g, char => `&#${char.charCodeAt(0)};`);
   const words = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -260,12 +267,17 @@ if (trigger) {
   const render = () => {
     const query = input.value.trim();
     input.setAttribute('aria-expanded', String(results.length > 0));
-    if (!query) { list.innerHTML = ''; input.removeAttribute('aria-activedescendant'); return; }
+    if (!query) {
+      input.removeAttribute('aria-activedescendant');
+      list.innerHTML = `<div class="docs-search-try"><p>Try</p>${suggestions.map(each => `<button type="button" data-query="${escape(each)}">${escape(each)}</button>`).join('')}</div>`;
+      return;
+    }
     if (!entries) { list.innerHTML = '<div class="docs-search-loading" aria-label="Loading"><i></i><i></i><i></i></div>'; return; }
     if (!results.length) { list.innerHTML = `<p class="docs-search-empty">No results for “${escape(query)}”</p>`; return; }
     let page = '';
     list.innerHTML = results.map((entry, at) => {
-      const group = entry.page !== page ? `<p class="docs-search-group">${escape(entry.page)}</p>` : '';
+      const crumb = entry.tool ? '' : groupOf(entry.url);
+      const group = entry.page !== page ? `<p class="docs-search-group">${crumb ? `${escape(crumb)}<span class="docs-crumb-sep">/</span>` : ''}${escape(entry.page)}</p>` : '';
       page = entry.page;
       const title = entry.tool ? `<code>${highlight(entry.heading, query)}</code><span class="docs-search-cli">${highlight(entry.tool, query)}</span>` : highlight(entry.heading || entry.page, query);
       const about = entry.tool ? escape(entry.text.match(/^.+?\.(?=\s|$)/)?.[0] ?? entry.text) : highlight(excerpt(entry, query), query);
@@ -315,6 +327,8 @@ if (trigger) {
     if (at >= 0 && at !== active) { active = at; list.querySelectorAll('.docs-search-item').forEach((each, index) => each.setAttribute('aria-selected', String(index === at))); input.setAttribute('aria-activedescendant', item!.id); }
   });
   list.addEventListener('click', event => {
+    const suggestion = (event.target as Element).closest<HTMLButtonElement>('.docs-search-try button');
+    if (suggestion) { input.value = suggestion.dataset.query ?? ''; input.focus(); run(); return; }
     const item = (event.target as Element).closest<HTMLAnchorElement>('.docs-search-item');
     if (item && !(event.metaKey || event.ctrlKey || event.shiftKey)) { event.preventDefault(); choose(item.getAttribute('href')!); }
   });
