@@ -23,4 +23,4 @@ The HTML declares the absolute image URL, MIME type, dimensions and alt text thr
 
 Every page, including the protected memo (`openmerit-site` version `ca9e630f`), declared v2 as of 5 December 2026. `openmerit-og-v1.png` was then removed from `site/assets/`; `scout-serving` version `11501a17` stopped serving it the same day, so its URL returns 404.
 
-As of 5 December 2026 every page declares v3: `scout-serving` version `7422d0e5` and the memo's `openmerit-site` version `ef1cbf50`. `openmerit-og-v2.png` was then removed from `site/assets/`; it stops being served with the next `scout-serving` deploy.
+As of 5 December 2026 every page declares v3: `scout-serving` version `7422d0e5` and the memo's `openmerit-site` version `ef1cbf50`. `openmerit-og-v2.png` was then removed from `site/assets/`; `scout-serving` version `f30493c4` stopped serving it the same day, so its URL returns 404.
