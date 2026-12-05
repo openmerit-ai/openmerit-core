@@ -15,6 +15,7 @@ interface Page { url: string; title: string; file: string; line: number; tokens:
 const origin = 'https://openmerit.ai';
 const repository = 'https://github.com/openmerit-ai/openmerit-core';
 const readme = 'openmerit-core/README.md', changelog = 'CHANGELOG.md';
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const md = new MarkdownIt({html: false});
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -62,6 +63,14 @@ export async function buildDocs(root: string): Promise<void> {
       token.attrSet('id', id);
       tokens[at + 2]!.tag = token.tag;
     });
+    // A release's date reads "Dec 04, 26"; its <time> keeps the ISO date, which the Markdown copy shows.
+    if (url === '/docs/changelog/') tokens.forEach((token, at) => {
+      const dated = token.type === 'heading_open' && tokens[at + 1]!.content.match(/^(.+?)(?: —|,) (\d{4})-(\d\d)-(\d\d)$/);
+      if (!dated) return;
+      const [, version, year, month, day] = dated, inline = tokens[at + 1]!;
+      const when = `${months[Number(month) - 1]} ${day}, ${year!.slice(2)}`;
+      inline.children = [Object.assign(inline.children![0]!, {type: 'html_inline', content: `<span>${md.utils.escapeHtml(version!)}</span> <time datetime="${year}-${month}-${day}">${when}</time>`})];
+    });
     return {url, title: heading, file: source.file, line: source.line, tokens, sections: []};
   });
 
@@ -106,7 +115,7 @@ export async function buildDocs(root: string): Promise<void> {
     page.sections.push(section);
     page.tokens.forEach((token, at) => {
       if (token.type === 'heading_open') {
-        section = {level: Number(token.tag.slice(1)), id: String(token.attrGet('id') ?? ''), html: md.renderInline(page.tokens[at + 1]!.content), text: ''};
+        section = {level: Number(token.tag.slice(1)), id: String(token.attrGet('id') ?? ''), html: md.renderer.renderInline(page.tokens[at + 1]!.children ?? [], md.options, {}), text: ''};
         page.sections.push(section);
       } else if ((token.type === 'inline' && page.tokens[at - 1]?.type !== 'heading_open') || token.type === 'fence') {
         section.text += `${token.type === 'fence' ? token.content : plain(token)} `;
@@ -253,11 +262,12 @@ export function highlight(code: string, lang: string): string {
 function render(page: Page): string {
   const about = escape(description(page)), title = escape(page.title);
   const group = docsGroups.find(each => each.pages.some(([url]) => url === page.url))!;
-  const toc = page.sections.filter(section => section.level === 2);
+  const toc = page.sections.filter(section => section.level === 2 && section.text.trim());
   const nav = docsGroups.map(each => `        <div class="docs-group">\n${each.title ? `          <h2>${escape(each.title)}</h2>\n` : ''}          <ul>\n${each.pages.map(([url, heading]) => {
     if (url !== page.url) return `            <li><a class="docs-nav-link" href="${url}">${escape(heading)}</a></li>\n`;
-    // The page's own sections, drawn as branches of a tree, when they are few enough to list.
-    const sections = toc.length > 1 && toc.length <= 12 ? `\n              <ul class="docs-toc">\n${toc.map(section => `                <li><a class="docs-nav-link" href="#${section.id}">${section.html}</a></li>\n`).join('')}              </ul>\n            ` : '';
+    // The page's own sections, drawn as branches of a tree; a long list, such as the changelog's
+    // releases, scrolls in a window about seven rows tall.
+    const sections = toc.length > 1 ? `\n              <ul class="docs-toc${toc.length > 7 ? ' is-scroll' : ''}">\n${toc.map(section => `                <li><a class="docs-nav-link" href="#${section.id}"${toc.length > 7 ? ` title="${escape(section.html.replace(/<[^>]+>/g, ''))}"` : ''}>${section.html}</a></li>\n`).join('')}              </ul>\n            ` : '';
     return `            <li><a class="docs-nav-link" href="${url}" aria-current="page">${escape(heading)}</a>${sections}</li>\n`;
   }).join('')}          </ul>\n        </div>\n`).join('');
   // The group goes before the title, as a breadcrumb, for people; agents read the title alone.

@@ -27,6 +27,8 @@ turndown.addRule('tableRow', { filter: 'tr', replacement: (content, node) => {
   return node.parentNode?.nodeName === 'THEAD' ? `${row}|${' --- |'.repeat(node.querySelectorAll('th, td').length)}\n` : row;
 } });
 turndown.addRule('tableCell', { filter: ['th', 'td'], replacement: content => ` ${content.trim().replace(/\n+/g, ' ').replace(/\|/g, '\\|')} |` });
+// A date shown for people, such as a release's "Dec 04, 26", goes to agents as its ISO date.
+turndown.addRule('time', { filter: node => node.nodeName === 'TIME' && node.hasAttribute('datetime'), replacement: (_content, node) => `— ${(node as HTMLElement).getAttribute('datetime')}` });
 turndown.addRule('term', { filter: 'dt', replacement: content => `\n\n**${content.trim()}**\n` });
 turndown.addRule('definition', { filter: 'dd', replacement: content => `${content.trim()}\n\n` });
 
