@@ -394,8 +394,41 @@ if (trigger) {
     loading ??= fetch('/docs/search.json').then(response => response.json() as Promise<Entry[]>).then(all => { entries = all; run(); return all; });
     return loading;
   };
+  // Search opens like a carpet: the sidebar's button lifts off and travels to the box's place,
+  // widening into the field, then the results unroll below it; closing rolls it back into the button.
+  const field = dialog.querySelector<HTMLElement>('.docs-search-field')!;
+  let rolling: Animation[] = [];
+  const roll = (opening: boolean, done: () => void) => {
+    rolling.forEach(each => each.cancel());
+    rolling = [];
+    const from = trigger.getBoundingClientRect();
+    if (reduced || !from.width) { done(); return; }
+    const to = dialog.getBoundingClientRect(), style = getComputedStyle(dialog), ease = 'cubic-bezier(.32, .72, 0, 1)';
+    const timing: KeyframeAnimationOptions = {duration: opening ? 460 : 340, direction: opening ? 'normal' : 'reverse', easing: 'linear'};
+    dialog.classList.add('is-rolling');
+    dialog.style.marginLeft = `${to.left}px`;
+    trigger.style.visibility = 'hidden';
+    const box = dialog.animate([
+      {width: `${from.width}px`, height: `${from.height}px`, transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`, borderRadius: getComputedStyle(trigger).borderRadius, easing: ease},
+      {width: `${to.width}px`, height: `${Math.min(field.offsetHeight, to.height)}px`, transform: 'none', borderRadius: style.borderRadius, offset: .5, easing: ease},
+      {width: `${to.width}px`, height: `${to.height}px`, transform: 'none', borderRadius: style.borderRadius},
+    ], timing);
+    rolling = [box, field.animate([{opacity: 0}, {opacity: 0, offset: .15}, {opacity: 1, offset: .5}, {opacity: 1}], timing)];
+    try { rolling.push(dialog.animate([{opacity: 0}, {opacity: 1}], {...timing, pseudoElement: '::backdrop'})); } catch { /* no ::backdrop animation */ }
+    box.onfinish = () => {
+      rolling = [];
+      dialog.classList.remove('is-rolling');
+      dialog.style.marginLeft = '';
+      done();
+    };
+  };
+  const shut = () => {
+    if (!dialog.open || dialog.classList.contains('is-closing')) return;
+    dialog.classList.add('is-closing');
+    roll(false, () => { dialog.classList.remove('is-closing'); dialog.close(); });
+  };
   const choose = (url: string) => {
-    dialog.close();
+    shut();
     go(new URL(url, location.href));
   };
   // The box centers on the article's text column rather than the window, so it sits over what it searches.
@@ -408,11 +441,12 @@ if (trigger) {
   };
   addEventListener('resize', () => { if (dialog.open) place(); }, {passive: true});
   const open = () => {
-    if (dialog.open) { input.select(); return; }
+    if (dialog.open) { if (!dialog.classList.contains('is-closing')) input.select(); return; }
     void load();
     place();
     dialog.showModal();
     input.select();
+    roll(true, () => {});
   };
   // Prefetch the index when the pointer heads for the trigger, so results show on the first key.
   trigger.addEventListener('pointerenter', () => void load(), {once: true});
@@ -428,7 +462,7 @@ if (trigger) {
     } else if (event.key === 'Escape') {
       // A search field's own Escape only clears it; one press should close search.
       event.preventDefault();
-      dialog.close();
+      shut();
     } else if (event.key === 'Enter') {
       const chosen = results[active];
       if (chosen) { event.preventDefault(); choose(chosen.url); }
@@ -443,9 +477,11 @@ if (trigger) {
     const item = (event.target as Element).closest<HTMLAnchorElement>('.docs-search-item');
     if (item && !(event.metaKey || event.ctrlKey || event.shiftKey)) { event.preventDefault(); choose(item.getAttribute('href')!); }
   });
-  dialog.querySelector('.docs-search-close')!.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => trigger.focus({preventScroll: true}));
+  dialog.querySelector('.docs-search-close')!.addEventListener('click', shut);
+  dialog.addEventListener('click', event => { if (event.target === dialog) shut(); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); shut(); });
+  // The button became the box, so it stays hidden until search closes.
+  dialog.addEventListener('close', () => { trigger.style.visibility = ''; trigger.focus({preventScroll: true}); });
   document.addEventListener('keydown', event => {
     const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]');
     if ((event.key === '/' && !typing) || (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey))) { event.preventDefault(); open(); }

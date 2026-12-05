@@ -505,6 +505,8 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 /* Beside the sidebar, search centers on the text column, which docs.ts measures into --search-center. */
 @media (min-width: 46.0625rem) { .docs-search[style*="--search-center"] { margin-left: max(1rem, calc(var(--search-center) - min(32rem, 100vw - 2rem) / 2)); } }
 .docs-search[open] { animation: docs-search-in .22s var(--docs-ease); }
+/* docs.ts rolls the box out of the sidebar button instead, when the button is on screen. */
+.docs-search.is-rolling, .docs-search.is-rolling::backdrop { animation: none; }
 .docs-search::backdrop { background: #30312d29; animation: docs-fade .22s ease-out; }
 @media (prefers-color-scheme: dark) { .docs-search::backdrop { background: #00000073; } }
 @keyframes docs-search-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
