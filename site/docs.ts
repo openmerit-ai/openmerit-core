@@ -384,7 +384,7 @@ if (trigger) {
       page = entry.page;
       const title = entry.tool ? `<code>${highlight(entry.heading, query)}</code><span class="docs-search-cli">${highlight(entry.tool, query)}</span>` : highlight(entry.heading || entry.page, query);
       const about = entry.tool ? escape(entry.text.match(/^.+?\.(?=\s|$)/)?.[0] ?? entry.text) : highlight(excerpt(entry, query), query);
-      return `${group}<a role="option" id="docs-result-${at}" class="docs-search-item${entry.tool ? ' is-tool' : ''}" href="${escape(entry.url)}" aria-selected="${at === active}"><span><span class="docs-search-title">${title}</span><span class="docs-search-excerpt">${about}</span></span><span class="docs-search-enter" aria-hidden="true">↵</span></a>`;
+      return `${group}<a role="option" id="docs-result-${at}" class="docs-search-item${entry.tool ? ' is-tool' : ''}" href="${escape(entry.url)}" aria-selected="${at === active}"><span><span class="docs-search-title">${title}</span><span class="docs-search-excerpt">${about}</span></span></a>`;
     }).join('');
     input.setAttribute('aria-activedescendant', `docs-result-${active}`);
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
