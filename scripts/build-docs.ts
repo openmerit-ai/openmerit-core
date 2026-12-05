@@ -296,7 +296,7 @@ function render(page: Page): string {
       <button class="docs-search-trigger" type="button" hidden>${searchIcon}<span>Search</span><kbd>⌘K</kbd></button>
       <nav class="docs-nav" aria-label="Documentation">
 ${nav}      </nav>
-      <p class="docs-side-foot"><a href="/">openmerit.ai</a><a href="${repository}">GitHub</a></p>
+      <p class="docs-side-foot"><a href="${repository}">GitHub</a></p>
     </div>
   </aside>
   <main id="main" class="docs-main">
