@@ -42,7 +42,7 @@ test('anonymous, forged and encoded requests never receive private content or re
     assert.match(response.headers.get('Cache-Control')!, /no-store/);
   }
   const preview = await request('/memo/', { headers: { 'User-Agent': 'Twitterbot/1.0' } });
-  assert.match(await preview.text(), /https:\/\/openmerit.ai\/assets\/openmerit-og-v1.png/);
+  assert.match(await preview.text(), /https:\/\/openmerit.ai\/assets\/openmerit-og-v2.png/);
   assert.equal((await runtime.db.prepare('SELECT COUNT(*) AS total FROM memo_readers').first<{ total: number }>())!.total, 0);
   assert.deepEqual(await readdir(new URL('../../site/memo/', import.meta.url)), ['index.html']);
 });

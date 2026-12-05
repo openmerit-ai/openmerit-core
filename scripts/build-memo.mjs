@@ -51,8 +51,8 @@ export async function buildMemo(root) {
     await readFile(join(root, 'site/styles.css'), 'utf8'),
     await readFile(join(root, 'site/memo.css'), 'utf8'),
   ].join('\n')).digest('hex').slice(0, 12);
-  const image = 'https://openmerit.ai/assets/openmerit-og-v1.png';
-  const imageAlt = 'Good models prove themselves in the work. Three miniature makers compare tools at a wooden workbench.';
+  const image = 'https://openmerit.ai/assets/openmerit-og-v2.png';
+  const imageAlt = 'Find, eval & tune models. A miniature maker weighs candidate brass engines on a balance scale at a wooden workbench.';
   const sharingMetadata = `  <meta name="description" content="${escape(memo.description)}">
   <link rel="canonical" href="https://openmerit.ai${memo.url}">
   <meta property="og:type" content="article">
@@ -64,12 +64,12 @@ export async function buildMemo(root) {
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="${imageAlt}">
+  <meta property="og:image:alt" content="${escape(imageAlt)}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escape(title)}">
   <meta name="twitter:description" content="${escape(memo.description)}">
   <meta name="twitter:image" content="${image}">
-  <meta name="twitter:image:alt" content="${imageAlt}">`;
+  <meta name="twitter:image:alt" content="${escape(imageAlt)}">`;
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
