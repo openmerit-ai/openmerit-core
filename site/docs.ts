@@ -185,12 +185,37 @@ const setupPage = (signal: AbortSignal) => {
       headings.forEach((heading, at) => { if (heading.getBoundingClientRect().top < line) current = at; });
       if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = headings.length - 1;
       if (current === shown) return;
+      // A list that scrolls keeps the section being read in its middle.
+      if (current >= 0 && toc.classList.contains('is-scroll')) {
+        const item = tocLinks[current]!.closest('li')!;
+        toc.scrollTo({top: item.offsetTop - (toc.clientHeight - item.offsetHeight) / 2, behavior: reduced || shown < 0 ? 'auto' : 'smooth'});
+      }
       if (shown >= 0 && current >= 0 && !reduced && toc.offsetParent) slide(shown, current);
       shown = current;
       tocLinks.forEach((link, at) => link.classList.toggle('is-active', at === current));
     };
     addEventListener('scroll', mark, {passive: true, signal});
     mark();
+    // Rows in the last row and a half before an edge the list scrolls past fade and shrink.
+    if (toc.classList.contains('is-scroll')) {
+      const rows = Array.from(toc.children).filter((child): child is HTMLElement => child.tagName === 'LI');
+      const edges = () => {
+        const zone = rows[0]!.offsetHeight * 1.5, top = toc.scrollTop, bottom = top + toc.clientHeight;
+        const above = top > 1, below = bottom < toc.scrollHeight - 1;
+        toc.style.setProperty('--above', above ? `${zone}px` : '0px');
+        toc.style.setProperty('--below', below ? `${zone}px` : '0px');
+        rows.forEach(row => {
+          const middle = row.offsetTop + row.offsetHeight / 2;
+          const edge = Math.max(above ? 1 - (middle - top) / zone : 0, below ? 1 - (bottom - middle) / zone : 0);
+          row.style.setProperty('--edge', String(Math.min(1, Math.max(0, edge)).toFixed(3)));
+        });
+      };
+      toc.addEventListener('scroll', edges, {passive: true, signal});
+      addEventListener('resize', edges, {passive: true, signal});
+      edges();
+      // The list sits at the foot of the sidebar; scroll the sidebar so it shows whole above the footer.
+      void document.fonts.ready.then(() => toc.scrollIntoView({block: 'nearest'}));
+    }
   }
 };
 let pageListeners = new AbortController();
