@@ -179,11 +179,27 @@ const setupPage = (signal: AbortSignal) => {
       };
       frame = requestAnimationFrame(step);
     };
+    // A click on a section marks it at once and holds that mark while the page scrolls there, so
+    // the worm goes straight to it instead of into each section the scroll passes on the way.
+    let pinned = -1, settle = 0;
+    const release = () => { clearTimeout(settle); settle = window.setTimeout(() => { pinned = -1; mark(); }, 160); };
+    toc.addEventListener('click', event => {
+      const link = (event.target as Element).closest<HTMLAnchorElement>('.docs-toc a');
+      const at = link ? tocLinks.indexOf(link) : -1;
+      if (at < 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      pinned = at;
+      show(at);
+      release();
+    }, {signal});
     const mark = () => {
+      if (pinned >= 0) { release(); return; }
       const line = innerHeight * .3;
       let current = -1;
       headings.forEach((heading, at) => { if (heading.getBoundingClientRect().top < line) current = at; });
       if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) current = headings.length - 1;
+      show(current);
+    };
+    function show(current: number) {
       if (current === shown) return;
       // A list that scrolls keeps the section being read in its middle.
       if (current >= 0 && toc.classList.contains('is-scroll')) {
@@ -193,7 +209,7 @@ const setupPage = (signal: AbortSignal) => {
       if (shown >= 0 && current >= 0 && !reduced && toc.offsetParent) slide(shown, current);
       shown = current;
       tocLinks.forEach((link, at) => link.classList.toggle('is-active', at === current));
-    };
+    }
     addEventListener('scroll', mark, {passive: true, signal});
     mark();
     // Rows in the last row and a half before an edge the list scrolls past fade and shrink.
