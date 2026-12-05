@@ -388,13 +388,14 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-nav-link:hover { color: var(--ink); }
 .docs-nav-link[aria-current="page"] { color: var(--docs-here); }
 .docs-nav-link:focus-visible { outline-offset: -2px; background: var(--docs-focus-wash); color: var(--ink); }
-/* The current page's sections, drawn as the branches of a tree. */
+/* The current page's sections, drawn as curved branches of a tree. */
 .docs-toc { padding-bottom: .25rem; font-size: calc(13em / 14); line-height: calc(16em / 13); }
 .docs-toc li { position: relative; padding-left: 1.5em; }
 .docs-toc li::before, .docs-toc li::after { content: ""; position: absolute; left: .3em; border: 0 solid var(--docs-rule); pointer-events: none; }
+/* Each section curves off the trunk, as the logo's arches do; the trunk stops at the last one. */
 .docs-toc li::before { top: 0; bottom: 0; border-left-width: 1px; }
-.docs-toc li:last-child::before { bottom: auto; height: .92em; }
-.docs-toc li::after { top: .92em; width: .6em; border-top-width: 1px; }
+.docs-toc li:last-child::before { display: none; }
+.docs-toc li::after { top: 0; height: .92em; width: .75em; border-width: 0 0 1px 1px; border-bottom-left-radius: .6em; }
 .docs-toc .docs-nav-link { padding-block: calc(4em / 13); }
 .docs-toc .docs-nav-link { color: var(--docs-soft); }
 .docs-toc .docs-nav-link:hover { color: var(--ink); }
