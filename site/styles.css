@@ -374,7 +374,7 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
   .docs-sidebar { mask-image: linear-gradient(to bottom, transparent, black var(--fade-top)); animation: linear both docs-sidebar-fade; animation-timeline: scroll(self); animation-range: 0 2.5rem; }
   .docs-sidebar:has(:focus-visible) { mask-image: none; }
 }
-.docs-search-trigger { display: flex; align-items: center; gap: .5rem; width: calc(100% + .75rem); margin: 1.75rem 0 0 -.75rem; padding: .375rem .625rem; border: 1px solid transparent; border-radius: .5rem; color: var(--quiet); font-size: .875rem; letter-spacing: -.01em; text-align: left;
+.docs-search-trigger { display: flex; align-items: center; gap: .5rem; width: calc(100% + .75rem); margin: 1.75rem 0 0 -.75rem; padding: .375rem .625rem; border: 1px solid transparent; border-radius: .5625rem; color: var(--quiet); font-size: .875rem; letter-spacing: -.01em; text-align: left;
   --fill: var(--paper); background: linear-gradient(var(--fill), var(--fill)) padding-box, linear-gradient(to bottom, var(--docs-edge-top), var(--docs-edge-bottom)) border-box; transition: filter .1s; }
 .docs-search-trigger:hover { filter: brightness(.97); }
 @media (prefers-color-scheme: dark) { .docs-search-trigger:hover { filter: brightness(1.25); } }
@@ -489,7 +489,7 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-table td:first-child code { white-space: nowrap; }
 
 /* Search: a large field in a soft, deep-shadowed panel; results grouped by page, the match marked. */
-.docs-search { width: min(32rem, calc(100vw - 2rem)); max-height: none; margin: 12vh auto auto; padding: 0; overflow: hidden; border: 0; border-radius: 1rem; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-search); font-family: var(--sans);
+.docs-search { width: min(32rem, calc(100vw - 2rem)); max-height: none; margin: 12vh auto auto; padding: 0; overflow: hidden; border: 0; border-radius: .75rem; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-search); font-family: var(--sans);
   --hover: color-mix(in srgb, var(--docs-accent) 9%, var(--surface)); --mark: color-mix(in srgb, var(--docs-accent) 22%, transparent); }
 /* Beside the sidebar, search centers on the text column, which docs.ts measures into --search-center. */
 @media (min-width: 46.0625rem) { .docs-search[style*="--search-center"] { margin-left: max(1rem, calc(var(--search-center) - min(32rem, 100vw - 2rem) / 2)); } }
@@ -510,7 +510,7 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-search-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .25rem .5rem .5rem; border-top: 1px solid var(--docs-rule); scrollbar-width: thin; scroll-padding-block: .5rem; }
 .docs-search-results:empty { display: none; }
 .docs-search-group { padding: .75rem .75rem .375rem; color: var(--docs-faint); font-size: .75rem; }
-.docs-search-item { display: flex; align-items: flex-start; gap: .75rem; padding: .625rem .75rem; border-radius: .5rem; }
+.docs-search-item { display: flex; align-items: flex-start; gap: .75rem; padding: .625rem .75rem; border-radius: .375rem; }
 .docs-search-item[aria-selected="true"] { background: var(--hover); }
 .docs-search-item > span:first-child { flex: 1; min-width: 0; }
 .docs-search-title { display: block; overflow: hidden; font-size: .9375rem; line-height: 1.375; letter-spacing: -.01em; white-space: nowrap; text-overflow: ellipsis; }
@@ -548,7 +548,7 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
   .docs-has-js .docs-sidebar-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2rem 1.5rem 0; }
   .docs-has-js .docs-sidebar::before { content: ""; position: absolute; inset: 0 0 auto; z-index: 1; height: 6.75rem; background: linear-gradient(var(--paper) 5.25rem, transparent); pointer-events: none; }
   .docs-has-js .docs-sidebar > .docs-sidebar-scroll > .docs-logo { display: inline-flex; position: sticky; top: 0; z-index: 2; }
-  .docs-search-trigger { width: 100%; margin-left: 0; padding: .625rem .875rem; font-size: 1.0625rem; }
+  .docs-search-trigger { width: 100%; margin-left: 0; padding: .625rem .875rem; border-radius: .75rem; font-size: 1.0625rem; }
   .docs-search-trigger kbd { display: none; }
   .docs-nav { font-size: 1.0625rem; }
   .docs-nav-link { padding-block: .375rem; }
