@@ -532,8 +532,6 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-search-item.is-tool code { color: var(--docs-here); font: .875rem var(--mono); }
 .docs-search-cli { overflow: hidden; color: var(--docs-faint); font: .75rem var(--mono); text-overflow: ellipsis; }
 .docs-search-cli mark { background: none; color: var(--docs-soft); }
-.docs-search-enter { margin-top: .375rem; color: var(--docs-faint); font-size: .75rem; opacity: 0; }
-.docs-search-item[aria-selected="true"] .docs-search-enter { opacity: 1; }
 .docs-search-group .docs-crumb-sep { margin-inline: .3em; }
 .docs-search-empty { padding: 1rem .75rem .5rem; color: var(--docs-faint); font-size: .875rem; }
 .docs-search-loading { display: grid; gap: .5rem; padding: .75rem; }
