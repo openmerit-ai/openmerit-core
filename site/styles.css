@@ -482,8 +482,10 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-table td:first-child code { white-space: nowrap; }
 
 /* Search: a large field in a soft, deep-shadowed panel; results grouped by page, the match marked. */
-.docs-search { width: min(32rem, calc(100vw - 2rem)); max-height: none; margin: 12vh auto auto; padding: 0; overflow: hidden; border: 0; border-radius: 1.5rem; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-search); font-family: var(--sans);
+.docs-search { width: min(32rem, calc(100vw - 2rem)); max-height: none; margin: 12vh auto auto; padding: 0; overflow: hidden; border: 0; border-radius: 1rem; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-search); font-family: var(--sans);
   --hover: color-mix(in srgb, var(--docs-accent) 9%, var(--surface)); --mark: color-mix(in srgb, var(--docs-accent) 22%, transparent); }
+/* Beside the sidebar, search centers on the text column, which docs.ts measures into --search-center. */
+@media (min-width: 46.0625rem) { .docs-search[style*="--search-center"] { margin-left: max(1rem, calc(var(--search-center) - min(32rem, 100vw - 2rem) / 2)); } }
 .docs-search[open] { animation: docs-search-in .22s var(--docs-ease); }
 .docs-search::backdrop { background: #30312d29; animation: docs-fade .22s ease-out; }
 @media (prefers-color-scheme: dark) { .docs-search::backdrop { background: #00000073; } }
@@ -501,7 +503,7 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-search-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .25rem .5rem .5rem; border-top: 1px solid var(--docs-rule); scrollbar-width: thin; scroll-padding-block: .5rem; }
 .docs-search-results:empty { display: none; }
 .docs-search-group { padding: .75rem .75rem .375rem; color: var(--docs-faint); font-size: .75rem; }
-.docs-search-item { display: flex; align-items: flex-start; gap: .75rem; padding: .625rem .75rem; border-radius: .75rem; }
+.docs-search-item { display: flex; align-items: flex-start; gap: .75rem; padding: .625rem .75rem; border-radius: .5rem; }
 /* The selected result: a soft green wash with OpenMerit's green rule at its left edge. */
 .docs-search-item { position: relative; }
 .docs-search-item::before { content: ""; position: absolute; left: .3125rem; top: .75rem; bottom: .75rem; width: 2px; border-radius: 1px; background: var(--docs-accent); opacity: 0; transform: scaleY(.4); transition: opacity .12s, transform .18s var(--docs-ease); }
