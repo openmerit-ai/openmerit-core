@@ -517,10 +517,6 @@ html:has(.docs-page) { scroll-padding-top: 5rem; }
 .docs-search-enter { margin-top: .375rem; color: var(--docs-faint); font-size: .75rem; opacity: 0; }
 .docs-search-item[aria-selected="true"] .docs-search-enter { opacity: 1; }
 .docs-search-group .docs-crumb-sep { margin-inline: .3em; }
-.docs-search-try { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; padding: .75rem; }
-.docs-search-try p { margin-right: .25rem; color: var(--docs-faint); font: italic .875rem var(--serif); }
-.docs-search-try button { padding: .25rem .625rem; border: 1px solid var(--docs-rule); border-radius: 999px; background: none; color: var(--docs-soft); font: .75rem var(--mono); transition: color .1s, border-color .1s, background-color .1s; }
-.docs-search-try button:hover, .docs-search-try button:focus-visible { border-color: color-mix(in srgb, var(--docs-accent) 45%, transparent); background: var(--hover); color: var(--docs-here); }
 .docs-search-empty { padding: 1rem .75rem .5rem; color: var(--docs-faint); font-size: .875rem; }
 .docs-search-loading { display: grid; gap: .5rem; padding: .75rem; }
 .docs-search-loading i { display: block; height: .75rem; border-radius: .25rem; background: linear-gradient(90deg, var(--docs-wash) 30%, var(--docs-rule) 50%, var(--docs-wash) 70%) 0 0 / 300% 100%; animation: docs-shimmer 1.2s linear infinite; }
