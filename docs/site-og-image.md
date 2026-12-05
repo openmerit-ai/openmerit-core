@@ -21,4 +21,4 @@ The card was laid out in HTML with the site's Geist fonts and captured at 1200 �
 
 The HTML declares the absolute image URL, MIME type, dimensions and alt text through Open Graph metadata, along with a large-image Twitter card. The alt text is “OpenMerit. Find, Eval & Tune Models. A coding agent asks OpenMerit for a cheaper model and gets candidates ranked by cases passed and cost.”
 
-`site/assets/openmerit-og-v1.png` stays in the repository while the protected memo (`openmerit-site`, deployed separately) still declares it: `scout-serving` serves `/assets/` for every page, including the memo's. Delete v1 once a memo release declares v2.
+Every page, including the protected memo (`openmerit-site` version `ca9e630f`), declares v2 as of 5 December 2026. `site/assets/openmerit-og-v1.png` is still published so that previews already shared with the old URL keep their image; nothing declares it.
