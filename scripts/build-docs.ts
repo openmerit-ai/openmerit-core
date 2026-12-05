@@ -286,7 +286,7 @@ function render(page: Page): string {
   <meta property="og:description" content="${about}">
   <meta property="og:url" content="${origin}${page.url}">
   <meta property="og:site_name" content="OpenMerit">
-  <meta property="og:image" content="${origin}/assets/openmerit-og-v2.png">
+  <meta property="og:image" content="${origin}/assets/openmerit-og-v3.png">
   <meta name="twitter:card" content="summary_large_image">
   <title>${title} · OpenMerit docs</title>
   <link rel="canonical" href="${origin}${page.url}">
