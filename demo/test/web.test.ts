@@ -4,7 +4,7 @@ import web, { type WebEnv } from '../web.ts';
 
 const assets: WebEnv['ASSETS'] = { fetch: async request => {
   const path = new URL(request.url).pathname;
-  const pages: Record<string, string> = { '/': 'Landing page', '/vs-routers/': 'Comparison', '/vs-routers/index.md': '# Comparison' };
+  const pages: Record<string, string> = { '/': 'Landing page', '/vs-routers/': 'Comparison', '/vs-routers/index.md': '# Comparison', '/robots.txt': 'robots' };
   return new Response(pages[path] ?? 'Not found', { status: pages[path] ? 200 : 404 });
 } };
 
@@ -21,11 +21,14 @@ test('the landing page stays at root, the retired walkthrough and /scout redirec
     const playground = await web.fetch(new Request(`https://example.test${path}`), webEnv);
     assert.equal(playground.status, 308, path); assert.equal(playground.headers.get('location'), 'https://example.test/', path);
   }
-  for (const page of ['vs-routers', 'run-locally', 'docs', 'docs/client-commands']) {
+  for (const page of ['vs-routers', 'run-locally', 'docs', 'docs/client-commands', 'optimum-inference-for-all', 'what-is-optimum-inference']) {
     const response = await web.fetch(new Request(`https://example.test/${page}?ref=x`), webEnv);
     assert.equal(response.status, 308); assert.equal(response.headers.get('location'), `https://example.test/${page}/?ref=x`);
   }
   assert.equal(await (await web.fetch(new Request('https://example.test/vs-routers/'), webEnv)).text(), 'Comparison');
+  const robots = await web.fetch(new Request('https://example.test/robots.txt'), webEnv);
+  assert.equal(robots.status, 200);
+  assert.equal(await robots.text(), 'robots');
 });
 
 test('pages answer agents that ask for text/markdown with their Markdown version, and browsers with HTML', async () => {

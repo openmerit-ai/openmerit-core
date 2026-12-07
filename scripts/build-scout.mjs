@@ -8,7 +8,7 @@ import { llmsTxt, pageInfo, sitemap, withStructuredData } from './agent-files.ts
 // Package the landing page, the content pages, the docs and their assets.
 const root = resolve(import.meta.dirname, '..'), output = resolve(root, 'dist/scout-site');
 await rm(output, { recursive: true, force: true });
-for (const path of ['index.html', 'styles.css', 'assets', ...contentPages.map(page => page.slice(1, -1)), 'docs', 'favicon.svg']) {
+for (const path of ['index.html', 'styles.css', 'assets', ...contentPages.map(page => page.slice(1, -1)), 'docs', 'favicon.svg', 'robots.txt']) {
   const destination = resolve(output, path); await mkdir(dirname(destination), { recursive: true });
   await cp(resolve(root, 'site', path), destination, { recursive: true });
 }

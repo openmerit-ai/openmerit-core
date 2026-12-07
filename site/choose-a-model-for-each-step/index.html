@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Each step of an agent can need its own model, and a choice made at launch goes stale. The memo treats model choice as a continuous layer, like security and testing.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171915" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How to choose a model for each step of an AI agent">
+  <meta property="og:description" content="Each step of an agent can need its own model, and a choice made at launch goes stale. The memo treats model choice as a continuous layer, like security and testing.">
+  <meta property="og:url" content="https://openmerit.ai/choose-a-model-for-each-step/">
+  <meta property="og:site_name" content="OpenMerit">
+  <meta property="og:image" content="https://openmerit.ai/assets/openmerit-og-v3.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>How to choose a model for each step of an AI agent · OpenMerit</title>
+  <link rel="canonical" href="https://openmerit.ai/choose-a-model-for-each-step/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=20261207-aeo">
+</head>
+<body class="landing-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="letter-header">
+    <a class="brand" href="/" aria-label="OpenMerit home">
+      <svg class="brand-mark" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 27V13a11 11 0 0 1 22 0v14M8 27V13a6 6 0 0 1 12 0v14M14 16v11"/></svg>
+      <span>openmerit</span>
+    </a>
+    <nav aria-label="Primary navigation"><a href="/docs/">Docs</a><a href="/memo/">Memo</a><a href="/contact-sales/">Get Demo</a></nav>
+  </header>
+  <main id="main" class="letter-main compare-page">
+    <h1>How to choose a model for each step of an AI agent</h1>
+    <p class="compare-lede">Choose a model for each step, and expect to choose again. An agent makes hundreds of small calls, and the model picked for a step at launch usually stays there while newer models arrive and the work changes. The memo’s view is that model choice should become a continuous layer, as security and testing did, because the models and the work keep changing and there is no final answer to hand over.</p>
+
+    <h2 id="launch">A choice made at launch</h2>
+    <p>An engineer builds an agent, picks a model for each of its steps, gets it working and ships it. After that, new models come out every few weeks, some better and some far cheaper. The agent changes too. New features add instructions, people bring new kinds of requests, and volume grows. Each step still keeps the model it was given on day one, until someone has the time and the evidence to reconsider it. The memo says that time rarely comes.</p>
+    <p>Going back means pulling a sample of real work, running the alternatives, scoring them against the team’s own tests, and checking the data rules, then repeating that for the next step. Few teams do it, so the launch choice stays.</p>
+
+    <h2 id="seven-reasons">Seven reasons switching is hard</h2>
+    <p>The memo says seven things get in the way.</p>
+    <ol>
+      <li>There are too many models to keep up with. It says dozens of notable new models arrive every year, and OpenRouter alone lists more than 400. Checking them competes with shipping features. Only about one team in ten switched model provider last year.</li>
+      <li>Most teams default to the best. A wrong answer in front of a customer is costly, so the top model often gets used everywhere, even where one at a tenth of the price would do.</li>
+      <li>Cheap per answer is not cheap overall. Compare the cost of the finished job. In the memo’s example, Model A costs $1 an answer and is almost always right. Model B costs 10 cents but is wrong one time in five, and the retry or the person can cost more than the model.</li>
+      <li>You rarely swap just the model. The instructions, tools and output format were tuned for it. Change the model and you have to retest the lot.</li>
+      <li>Steps depend on each other. Changing the model at one step changes what every step after it receives. A model that summarises a call more briefly, for example, can leave the next step without the detail it needs.</li>
+      <li>Old test results go out of date. The test that picked a model was run on the work as it was then. The instructions, the requests and the models have all changed since, so that result no longer tells you much.</li>
+      <li>Cost is only one of many rules. Where data may go, what has to run on your own servers, speed when an answer is needed in under a second, and the hardware on hand all narrow the choice. The right model is the best one that fits every rule at once.</li>
+    </ol>
+    <p>The memo’s conclusion is that the model picked on day one is usually still there a year later, whatever it costs.</p>
+
+    <h2 id="layer">A continuous layer</h2>
+    <p>The memo expects model choice to follow the path security and testing took, from something a few engineers do when they find the time to a layer most serious companies run. Every company, it says, is becoming one that runs on models, and few of those choices are made on purpose. Because the models and the work keep changing, there is no final model to hand over. It has to be a system that keeps checking.</p>
+
+    <h2 id="openmerit">Where OpenMerit fits</h2>
+    <p>OpenMerit finds cheaper models that pass an eval written from your code, and stays out of the live request path. Your coding agent is the main user: it sends a task over MCP or the CLI, relays OpenMerit’s questions, and applies the switch you approve. It is free to run on your machine. The memo describes keeping that choice under review as the work and the models change. The summary is <a href="/optimum-inference-for-all/">Optimum Inference for All</a>.</p>
+
+    <h2 id="faq">FAQ</h2>
+    <dl class="compare-faq">
+      <dt>Should every step use the top model?</dt>
+      <dd>The memo says teams often do, because a wrong answer in front of a customer is costly, even on steps where a cheaper model would do. It argues for the model that fits the step, including the rules other than price.</dd>
+      <dt>Can I change only the model name?</dt>
+      <dd>Often no. The memo says the instructions, tools and output format were tuned for the current model, and later steps depend on what this step returns. A change has to be retested, including how the steps work together.</dd>
+      <dt>How often should the choice be revisited?</dt>
+      <dd>The memo says old test results go out of date as the instructions, the requests and the models change, and that there is no final answer to hand over. The model picked at launch stays until someone has the time and the evidence to look again, and that time rarely comes.</dd>
+    </dl>
+
+    <h2 id="related">Related questions</h2>
+    <ul class="compare-related"><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li><li><a href="/evals-from-your-code/">A tool that writes evals from your codebase and tests cheaper models against them</a></li></ul>
+  </main>
+</body>
+</html>

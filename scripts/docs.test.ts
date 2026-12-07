@@ -93,7 +93,7 @@ test('Markdown product guides retain working relative links and section destinat
 });
 
 test('sitemap, llms.txt and JSON-LD come from the pages themselves', async () => {
-  const {pageInfo, sitemap, llmsTxt, structuredData} = await import('./agent-files.ts');
+  const {pageInfo, sitemap, llmsTxt, structuredData, withStructuredData} = await import('./agent-files.ts');
   const {markdownPages} = await import('../demo/public-site.ts');
   const sources = pages.filter(page => markdownPages.includes(page.url));
   assert.equal(sources.length, markdownPages.length);
@@ -103,12 +103,35 @@ test('sitemap, llms.txt and JSON-LD come from the pages themselves', async () =>
     assert.ok(sitemap(infos).includes(`<loc>${info.url}</loc>`), info.url);
     if (info.url !== 'https://openmerit.ai/') assert.ok(llmsTxt(infos).includes(`](${info.url}): ${info.description}`), info.url);
   }
-  const home = structuredData(sources.find(page => page.url === '/')!.text, '/') as {'@graph': {'@type': string, offers?: {price: string}}[]};
+  const home = structuredData(sources.find(page => page.url === '/')!.text, '/') as {'@graph': {'@type': string, sameAs?: string[], offers?: {price: string}}[]};
   assert.equal(home['@graph'].find(node => node['@type'] === 'SoftwareApplication')?.offers?.price, '0');
+  assert.deepEqual(home['@graph'].find(node => node['@type'] === 'Organization')?.sameAs, ['https://x.com/OpenMeritAI', 'https://github.com/openmerit-ai', 'https://www.npmjs.com/package/openmerit', 'https://lazim.substack.com']);
+  assert.equal(home['@graph'].find(node => node['@type'] === 'WebSite')?.['@type'], 'WebSite');
+  const summary = sources.find(page => page.url === '/optimum-inference-for-all/')!;
+  const article = structuredData(summary.text, summary.url) as {'@type': string, headline?: string, datePublished?: string, author?: {name: string}[]};
+  assert.equal(article['@type'], 'Article');
+  assert.equal(article.headline, 'Optimum Inference for All');
+  assert.equal(article.datePublished, '2026-10-01');
+  assert.deepEqual(article.author?.map(person => person.name), ['Lazim Aslam', 'Akhil Aryan']);
+  assert.ok(!summary.text.includes('noindex') && !summary.text.includes('data-memo-login'));
+  const articleJson = withStructuredData(summary.text, summary.url).match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+  assert.equal((JSON.parse(articleJson ?? '') as {'@type': string})['@type'], 'Article');
   for (const page of sources) {
     // Every visible FAQ question becomes a FAQPage entry with the same wording.
     const questions = [...page.text.matchAll(/<dt>([\s\S]*?)<\/dt>/g)].map(match => match[1]!.replace(/<[^>]+>/g, ''));
     const data = structuredData(page.text, page.url) as {mainEntity?: {name: string}[]} | null;
     if (page.url !== '/') assert.deepEqual(data?.mainEntity?.map(entry => entry.name) ?? [], questions, page.url);
   }
+});
+
+test('robots.txt names the sitemap, allows AI search bots and disallows training bots', async () => {
+  const robots = await readFile(join(site, 'robots.txt'), 'utf8');
+  assert.match(robots, /^Sitemap: https:\/\/openmerit\.ai\/sitemap\.xml$/m);
+  for (const bot of ['OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot', 'Perplexity-User', 'Claude-SearchBot', 'Claude-User', 'Googlebot', 'Bingbot', 'Applebot']) {
+    assert.match(robots, new RegExp(`User-agent: ${bot}\\nAllow: /`), bot);
+  }
+  for (const bot of ['GPTBot', 'ClaudeBot', 'Google-Extended', 'Applebot-Extended', 'CCBot']) {
+    assert.match(robots, new RegExp(`User-agent: ${bot}\\nDisallow: /`), bot);
+  }
+  assert.match(robots, /change its Disallow line to Allow: \//);
 });

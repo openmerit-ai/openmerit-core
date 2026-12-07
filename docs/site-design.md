@@ -2,6 +2,14 @@
 
 Domain operations: see the [primary domain migration](site-domain-migration.md) for current routing, email, auth, and deployment constraints. Historical publication records below retain their original domains.
 
+## Public memo pages and homepage wording — unreleased source, 7 December 2026
+
+The homepage title, the visible h1 and the first sentences of the opening paragraph state what OpenMerit does, in the same words as the repository README: it finds cheaper models that pass an eval written from your code, and stays out of the live request path. The rest of the two-paragraph letter, including the memo link to the gated `/memo/`, is unchanged. Older notes below that say the page has no visible heading describe the previous letter.
+
+`/optimum-inference-for-all/` is a public summary of the memo. It names the authors and the date in the byline, links “Read the full memo” to the existing email gate, and does not include the memo source. `/what-is-optimum-inference/`, `/cost-per-finished-job/` and `/choose-a-model-for-each-step/` are short explainers in the buyer-question layout. All four are in `contentPages`, so they are in the sitemap and `llms.txt`, are served as Markdown, and are linked from the homepage’s common questions and from the related-question lists. There is no About page.
+
+`scripts/agent-files.ts` puts X, GitHub (`https://github.com/openmerit-ai`), npm and `https://lazim.substack.com` on the homepage Organization `sameAs`. The homepage graph still includes WebSite and SoftwareApplication. The memo summary’s byline (a `time` datetime and `.article-author` names) becomes an Article; a `.compare-faq` still becomes a FAQPage. `site/robots.txt` allows the AI search and user-fetch bots, leaves the training bots disallowed with a comment on how to flip each one, and names the sitemap. Cloudflare’s managed robots.txt is still served before the request reaches the Worker, so crawlers see that file until the dashboard setting is turned off. The Worker serves `site/robots.txt` only when the request reaches it.
+
 ## Docs at /docs/ — unreleased source, 4 December 2026
 
 `openmerit.ai/docs/` is the `openmerit` package's documentation, generated from `openmerit-core/README.md` by `scripts/build-docs.ts` (run by `npm run build:site`) into the gitignored `site/docs/`: `/docs/` is the README's introduction, each other page one of its `##` sections, and `/docs/changelog/` the root `CHANGELOG.md`. `docsGroups` in `demo/public-site.ts` orders the pages in the sidebar's groups, and the build fails when a README `##` section is in none, so a new section needs a line there. Edit the README, never the generated pages. Links between README sections become docs links, other repository files link to GitHub, and the page's `###` headings become its sections, listed under it in the sidebar.
@@ -10,7 +18,7 @@ The layout follows the Rex docs (superlogical.com/rex/docs) in the site's own ty
 
 ## Sitemap, llms.txt and structured data — unreleased source, 26 November 2026
 
-`scripts/build-scout.mjs` builds three things for search engines and AI assistants from the pages in `markdownPages`, using `scripts/agent-files.ts`: `/sitemap.xml` listing them, `/llms.txt` (the homepage's description, then each page's title and description, and the npm and GitHub links), and JSON-LD in each page's `<head>`. The homepage gets an Organization, WebSite and SoftwareApplication graph (free to run, Linux and macOS, downloaded from npm, `sameAs` GitHub and npm); a page with a visible `.compare-faq` gets a FAQPage with the same questions and answers. Everything comes from the pages' own metadata and text, and `scripts/docs.test.ts` checks it. robots.txt is served by Cloudflare before the request reaches the Worker, so it has no `Sitemap:` line; submit `https://openmerit.ai/sitemap.xml` in Google Search Console and Bing Webmaster Tools instead.
+`scripts/build-scout.mjs` builds three things for search engines and AI assistants from the pages in `markdownPages`, using `scripts/agent-files.ts`: `/sitemap.xml` listing them, `/llms.txt` (the homepage's description, then each page's title and description, and the npm and GitHub links), and JSON-LD in each page's `<head>`. The homepage gets an Organization, WebSite and SoftwareApplication graph (free to run, Linux and macOS, downloaded from npm; `sameAs` is X, GitHub, npm and Substack, as the 7 December 2026 note describes). A memo summary with a visible byline gets an Article. A page with a visible `.compare-faq` gets a FAQPage with the same questions and answers. Everything comes from the pages' own metadata and text, and `scripts/docs.test.ts` checks it. Cloudflare's managed robots.txt is still served before the Worker. `site/robots.txt` is what the Worker serves if the request reaches it, and it does include a `Sitemap:` line. Submit `https://openmerit.ai/sitemap.xml` in Google Search Console and Bing Webmaster Tools as well, until that managed file is turned off.
 
 ## Get Demo instead of Scout — unreleased source, 26 November 2026
 
@@ -22,7 +30,7 @@ At the owner's request, the homepage's **Try Scout** button is now **Get Demo** 
 
 ## Homepage common questions — unreleased source, 26 November 2026
 
-Under the film, `.home-questions` lists the five buyer-question pages as questions, after a short thread rule, so people and agents reading the homepage can reach them. Add a page there when adding it to `contentPages`.
+Under the film, `.home-questions` lists the buyer-question pages and the public memo pages as questions, after a short thread rule, so people and agents reading the homepage can reach them. Add a page there when adding it to `contentPages`.
 
 ## Markdown for agents — unreleased source, 26 November 2026
 

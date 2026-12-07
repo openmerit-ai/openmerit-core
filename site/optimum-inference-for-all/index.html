@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A summary of the OpenMerit memo Optimum Inference for All (1 Oct 2026), by Lazim Aslam and Akhil Aryan. The full memo stays behind an email one-time code.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171915" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Optimum Inference for All">
+  <meta property="og:description" content="A summary of the OpenMerit memo Optimum Inference for All (1 Oct 2026), by Lazim Aslam and Akhil Aryan. The full memo stays behind an email one-time code.">
+  <meta property="og:url" content="https://openmerit.ai/optimum-inference-for-all/">
+  <meta property="og:site_name" content="OpenMerit">
+  <meta property="og:image" content="https://openmerit.ai/assets/openmerit-og-v3.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Optimum Inference for All · OpenMerit</title>
+  <link rel="canonical" href="https://openmerit.ai/optimum-inference-for-all/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=20261207-aeo">
+</head>
+<body class="landing-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="letter-header">
+    <a class="brand" href="/" aria-label="OpenMerit home">
+      <svg class="brand-mark" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 27V13a11 11 0 0 1 22 0v14M8 27V13a6 6 0 0 1 12 0v14M14 16v11"/></svg>
+      <span>openmerit</span>
+    </a>
+    <nav aria-label="Primary navigation"><a href="/docs/">Docs</a><a href="/memo/">Memo</a><a href="/contact-sales/">Get Demo</a></nav>
+  </header>
+  <main id="main" class="letter-main compare-page">
+    <h1>Optimum Inference for All</h1>
+    <p class="article-byline"><time datetime="2026-10-01">1 Oct 2026</time> · <span class="article-author">Lazim Aslam</span> and <span class="article-author">Akhil Aryan</span></p>
+    <p class="compare-lede">An AI agent makes hundreds of small calls to a model, and each one needs the right model. With new models arriving every week, a choice made at launch goes stale. This page summarises the memo. The full text is available after an email one-time code.</p>
+
+    <h2 id="choice">A choice made once</h2>
+    <p>An engineer builds an agent, picks a model for each of its steps, gets it working and ships it. New models then come out every few weeks, some better and some far cheaper, and the agent changes too: new instructions, new kinds of requests, more volume. Each step keeps the model it was given on day one until someone has the time and the evidence to reconsider it. The memo says that time rarely comes, so the model picked at launch stays put while better options keep arriving.</p>
+    <p>Going back is a project. Someone has to pull a sample of real work, run it through the alternatives, score the results against the team’s own tests, check each new model is allowed under the data rules, and then do it again for the next step. So the choice stays.</p>
+    <p>The memo quotes an engineering leader in that position: “People want to forget about model selection as much as they want to forget about evals. They just want things to work, and maybe an audit trail they can open from time to time to reassure themselves that yes, it works.”</p>
+
+    <h2 id="finished-job">The cost of the finished job</h2>
+    <p>The memo’s comparison is the cost of the finished job, not the price per answer. Model A costs $1 an answer and is almost always right. Model B costs 10 cents but is wrong one time in five, and each wrong answer means a retry or a person stepping in, which costs far more than the model. Count those, and B can cost more than A.</p>
+
+    <h2 id="switching">Seven things that get in the way</h2>
+    <p>The memo says switching sounds simple and then lists seven reasons it is not.</p>
+    <ol>
+      <li>There are too many models to keep up with. The memo says dozens of notable new models arrive every year, and OpenRouter alone lists more than 400. It says only about one team in ten switched model provider last year.</li>
+      <li>Most teams default to the best. A wrong answer in front of a customer is costly, so the top model often gets used everywhere, even where one at a tenth of the price would do.</li>
+      <li>Cheap per answer is not cheap overall. Compare the cost of the finished job, as in the Model A and Model B example above.</li>
+      <li>You rarely swap just the model. The instructions, tools and output format were tuned for it, so a new model has to be retested.</li>
+      <li>Steps depend on each other. Changing the model at one step changes what every step after it receives.</li>
+      <li>Old test results go out of date. The test that picked a model was run on the work as it was then. The instructions, the requests and the models have changed since.</li>
+      <li>Cost is only one rule. Where data may go, what has to run on your own servers, speed when an answer is needed in under a second, and the hardware on hand all narrow the choice.</li>
+    </ol>
+    <p>Put together, the memo says, the model picked on day one is usually still there a year later. Its view of what comes next is that model choice follows the path security and testing took: from something a few engineers do when they find the time, to a layer most serious companies run. The models and the work keep changing, so there is no final answer to hand over.</p>
+
+    <h2 id="openmerit">What the memo says OpenMerit is for</h2>
+    <p>As a system develops, its inference choices should develop with it. The memo says OpenMerit is being built to sit inside a company’s own software, assess the models that company is allowed to use on the work it actually does, assign one to each step, and keep checking as the work and the models change. The aim it describes is model choices teams rarely have to think about, with a record anyone can open to check that it works.</p>
+    <p>The tool you can run today finds cheaper models that pass an eval written from your code, and stays out of the live request path. See the <a href="/docs/">docs</a>.</p>
+
+    <h2 id="mission">The mission</h2>
+    <p>The memo says most effort goes into better models and more compute, and that there is as much to gain from helping working systems use what is already available. A stronger model can make an unreliable task useful. A smaller one can make a workflow affordable across a whole business. The mission it names is optimum inference for all: more useful work from the intelligence and compute available.</p>
+
+    <p><a class="letter-cta" href="/memo/">Read the full memo</a></p>
+    <p>The full memo is the gated page. It asks for an email one-time code before it shows the text.</p>
+
+    <h2 id="related">Related questions</h2>
+    <ul class="compare-related"><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/vs-routers/">OpenMerit vs LLM routers and gateways</a></li></ul>
+  </main>
+</body>
+</html>

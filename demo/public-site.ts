@@ -1,5 +1,5 @@
 // Static pages that answer buyers' questions, one directory each under site/.
-export const contentPages = ['/vs-routers/', '/find-a-cheaper-llm/', '/evals-from-your-code/', '/claude-code-and-codex/', '/run-locally/', '/contact-sales/'];
+export const contentPages = ['/vs-routers/', '/find-a-cheaper-llm/', '/evals-from-your-code/', '/claude-code-and-codex/', '/run-locally/', '/optimum-inference-for-all/', '/what-is-optimum-inference/', '/cost-per-finished-job/', '/choose-a-model-for-each-step/', '/contact-sales/'];
 // The documentation, which scripts/build-docs.ts generates from openmerit-core/README.md: /docs/
 // is its introduction, each other page one of its ## sections (named here by its heading), and
 // /docs/changelog/ the CHANGELOG. The groups are the sidebar's; every ## section must be in one.
@@ -30,6 +30,7 @@ const sharedAssets = new Set([
   // Built by scripts/build-scout.mjs for search engines and AI agents.
   '/sitemap.xml',
   '/llms.txt',
+  '/robots.txt',
   // The contact-sales form's endpoint and its confirmation page.
   '/contact-sales/api',
   '/contact-sales/thanks/',
