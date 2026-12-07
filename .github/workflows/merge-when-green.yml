@@ -32,6 +32,29 @@ jobs:
             echo "Skipping #$PR: state $state, base $base, labelled $labelled."
             exit 0
           fi
+          # A pull request that changes a path in .github/high-risk-paths (read from main, so a pull
+          # request cannot edit its way past it) or deletes a test file waits for a person to merge it.
+          # Both lists are read into variables first so that a failed read fails the step instead of
+          # merging. A rename is checked under its old name too.
+          paths=$(gh api "repos/$GH_REPO/contents/.github/high-risk-paths?ref=main" -H 'Accept: application/vnd.github.raw')
+          files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[] | [.status, .filename, .previous_filename // ""] | @tsv')
+          mapfile -t risky < <(grep -v -e '^#' -e '^$' <<< "$paths")
+          held=()
+          while IFS=$'\t' read -r status file previous; do
+            if [[ $status == removed && $file == *.test.ts ]]; then held+=("deletes $file"); continue; fi
+            for pattern in "${risky[@]}"; do
+              if [[ $file == $pattern || ( -n $previous && $previous == $pattern ) ]]; then held+=("$file"); break; fi
+            done
+          done <<< "$files"
+          if (( ${#held[@]} )); then
+            printf -v list -- '- `%s`\n' "${held[@]}"
+            gh pr comment "$PR" --edit-last --create-if-none --body "CI passed, but this pull request is high-risk, so merge-when-green left it for a person (see High-risk changes in AGENTS.md):
+
+          $list
+          Read the diff and the agent thread, then squash-merge it on GitHub."
+            echo "Holding #$PR for a person: ${held[*]}"
+            exit 0
+          fi
           # --match-head-commit refuses the merge if commits arrived after this CI run.
           gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA"
           echo "merged=true" >> "$GITHUB_OUTPUT"

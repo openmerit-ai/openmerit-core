@@ -30,7 +30,7 @@ Every check below runs against local fakes: no secret, no paid model call, no Cl
 
 # Working unattended
 
-- Push branches and land work through `merge-when-green` pull requests (see Landing changes) without asking. The green CI run is the approval.
+- Push branches and land work through `merge-when-green` pull requests (see Landing changes) without asking. The green CI run is the approval, except for high-risk changes, which a person merges.
 - Deploys, Cloudflare secret, DNS, route or email changes, `npm publish` and dist-tag changes still need explicit approval each time. When a goal reaches one, finish, verify and land everything that does not depend on it, then stop and report the exact command to approve. Do not stop earlier to ask.
 - Production has one organization for testing, OpenMerit QA, with a bot member and a free plan; `docs/qa-account.md` describes it, how to sign in as the bot, and its caps. Real runs, tasks, evals, guardrails and deletes there are allowed without asking, including to verify a deploy, while its OpenMerit-paid spend this month stays under $20. Never act in any other production organization, create other Clerk users, or change the QA plan or caps without the user's approval.
 - Real model calls are allowed when the goal needs real results: `openmerit connect`, `setup` or `scout` with a real harness (it bills its plan or key, and evals bill the candidate endpoints, within Scout's per-run eval budget), and `npm run dev` and `npm run scenarios` in `playground/` (Workers AI on the account, OpenRouter). No check needs them. `npm run build:catalogue` is free but fetches public OpenRouter and Epoch data and rewrites `data/catalogue.json`, so run it only to refresh the catalogue.
@@ -38,7 +38,18 @@ Every check below runs against local fakes: no secret, no paid model call, no Cl
 
 # Landing changes
 
-Land changes on `main` through a pull request opened with `--label merge-when-green`. `.github/workflows/merge-when-green.yml` squash-merges it once every CI job passes on its latest commit. `scripts/deploy.ts` needs those results on the `main` commit: when the squash commit holds exactly the tree the pull request's run tested (main did not move meanwhile), the workflow copies that run's job results to it as check runs; otherwise it runs CI on `main`. Pull requests that change `.github/workflows/` cannot be merged by the workflow's token, so merge those with `gh pr merge --squash` once CI is green and run `gh workflow run ci.yml --ref main`. The repository is public, but GitHub auto-merge is turned off and `main` has no branch rules, so nothing blocks direct pushes; the workflow skips pull requests that are not based on `main`, so retarget and rebase stacked pull requests after their parent merges. When the label is added after CI passed, rerun CI with `gh run rerun <run-id>`.
+Before opening the pull request, review your own diff against `origin/main` with the Review prompt. Fix the findings that hold up and review again, two rounds at most. In the pull request description, list the findings you left and why, and for every assertion you changed in an existing test, say why the old expectation was wrong. Never loosen a test, a check or a budget to get CI green.
+
+Land changes on `main` through a pull request opened with `--label merge-when-green`. `.github/workflows/merge-when-green.yml` squash-merges it once every CI job passes on its latest commit. `scripts/deploy.ts` needs those results on the `main` commit: when the squash commit holds exactly the tree the pull request's run tested (main did not move meanwhile), the workflow copies that run's job results to it as check runs; otherwise it runs CI on `main`. The repository is public, but GitHub auto-merge is turned off and `main` has no branch rules, so nothing blocks direct pushes; the workflow skips pull requests that are not based on `main`, so retarget and rebase stacked pull requests after their parent merges. When the label is added after CI passed, rerun CI with `gh run rerun <run-id>`.
+
+## High-risk changes
+
+`.github/high-risk-paths` lists the paths where a mistake costs the most: CI and these rules, deploys and Wrangler configuration, billing, sign-in and API keys, and the Rivet actors' stored state. When a pull request changes one of them or deletes a test file, `merge-when-green.yml` leaves it open with a comment instead of merging it. Every pull request here is opened with the same GitHub token and `main` has no branch rules, so nothing on GitHub tells an agent from a person; the rule holds only if you follow it:
+
+- Still open the pull request with the label, and say in its description which high-risk paths it changes and what could break.
+- Ask a person in the thread to read the diff and the thread. Never merge a high-risk pull request yourself, with `gh pr merge` or by pushing to `main`, even when CI is green.
+- A person squash-merges it on GitHub. That merge starts CI on `main` itself.
+- Keep high-risk edits in their own small pull request, apart from routine work, so the rest still lands on CI alone.
 
 # TypeScript
 
