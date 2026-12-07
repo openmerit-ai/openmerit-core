@@ -1,0 +1,26 @@
+# Paths where a mistake costs the most. merge-when-green.yml does not merge a pull request that
+# changes one of these, or that deletes a test file; a person reads it and merges it on GitHub.
+# AGENTS.md (High-risk changes) explains the process. One bash glob per line; `*` also matches `/`.
+
+# The rules and gates themselves: CI, this list, agent guidance, and the TypeScript checks.
+.github/*
+AGENTS.md
+tsconfig.base.json
+scripts/check-typescript.ts
+scripts/typescript-ratchet.json
+
+# Deploys and the Workers' routes and bindings.
+scripts/deploy.ts
+cloud/scripts/*
+cloud/Dockerfile
+wrangler*.jsonc
+
+# Billing, sign-in and API keys.
+openmerit-core/src/server/billing.ts
+openmerit-core/src/server/subscriptions.ts
+openmerit-core/src/server/auth.ts
+openmerit-core/src/server/keys.ts
+app/auth.ts
+
+# Stored state: the Rivet actors own every account's, job's and task's persisted data.
+openmerit-core/src/server/actors/*
