@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The price of one answer is not the cost of the finished job. In the memo’s example, a cheaper model that is wrong more often can cost more once retries and a person’s time are counted.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#171915" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Cost per finished job, not price per answer">
+  <meta property="og:description" content="The price of one answer is not the cost of the finished job. A cheaper model that is wrong more often can cost more once retries and a person’s time are counted.">
+  <meta property="og:url" content="https://openmerit.ai/cost-per-finished-job/">
+  <meta property="og:site_name" content="OpenMerit">
+  <meta property="og:image" content="https://openmerit.ai/assets/openmerit-og-v3.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>Cost per finished job, not price per answer · OpenMerit</title>
+  <link rel="canonical" href="https://openmerit.ai/cost-per-finished-job/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=20261207-aeo">
+</head>
+<body class="landing-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="letter-header">
+    <a class="brand" href="/" aria-label="OpenMerit home">
+      <svg class="brand-mark" viewBox="0 0 28 30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 27V13a11 11 0 0 1 22 0v14M8 27V13a6 6 0 0 1 12 0v14M14 16v11"/></svg>
+      <span>openmerit</span>
+    </a>
+    <nav aria-label="Primary navigation"><a href="/docs/">Docs</a><a href="/memo/">Memo</a><a href="/contact-sales/">Get Demo</a></nav>
+  </header>
+  <main id="main" class="letter-main compare-page">
+    <h1>Cost per finished job, not price per answer</h1>
+    <p class="compare-lede">The price of one answer is not the cost of the finished job. In the memo’s example, Model A costs $1 an answer and is almost always right, while Model B costs 10 cents but is wrong one time in five. Each wrong answer means a retry or a person stepping in, which costs far more than the model, so B can cost more than A once those are counted.</p>
+
+    <h2 id="example">The memo’s example</h2>
+    <p>Model A costs $1 an answer and is almost always right. Model B costs 10 cents but is wrong one time in five. The memo uses the pair to separate the sticker price from the cost of finishing the work. The cheaper answer is not the cheaper job if each miss has to be run again or handed to a person.</p>
+
+    <h2 id="count">What to count</h2>
+    <p>Count the retry and the person who steps in, not only the price of the model call. The memo says those cost far more than the model, which is why B can cost more than A. It also says teams often keep a top model everywhere, including where one at a tenth of the price would do, because a wrong answer in front of a customer is costly. The price per answer does not settle that on its own.</p>
+    <p>The same point sits inside a wider claim in the memo: the model picked at launch usually stays there, and the gap between what you pay and the better option grows, mostly unmeasured.</p>
+
+    <h2 id="openmerit">Where OpenMerit fits</h2>
+    <p>OpenMerit finds the cheapest model that does each task in your code as well as the one it uses today, measured on cases written from the task and checked by a person. It stays out of the live request path. The memo’s Model A and Model B example, and the rest of the argument, are in <a href="/optimum-inference-for-all/">the summary of Optimum Inference for All</a>.</p>
+
+    <h2 id="faq">FAQ</h2>
+    <dl class="compare-faq">
+      <dt>Is a lower price per token always a saving?</dt>
+      <dd>No. The memo says to compare the cost of the finished job. A model that is wrong more often can cost more after retries and a person stepping in.</dd>
+      <dt>What are Model A and Model B?</dt>
+      <dd>An example in the memo. Model A costs $1 an answer and is almost always right. Model B costs 10 cents and is wrong one time in five. Count the retry or the person, and B can cost more than A.</dd>
+      <dt>Does the memo say the cheaper model always costs more?</dt>
+      <dd>No. It says B can cost more than A once those extra costs are counted. The point is to measure the finished job, not to assume either way from the price per answer.</dd>
+    </dl>
+
+    <h2 id="related">Related questions</h2>
+    <ul class="compare-related"><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li><li><a href="/find-a-cheaper-llm/">How to find a cheaper LLM that works as well as the one your app uses</a></li></ul>
+  </main>
+</body>
+</html>

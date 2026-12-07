@@ -1,0 +1,59 @@
+# robots.txt for https://openmerit.ai
+# The web Worker serves this file when a request for /robots.txt reaches it.
+# Cloudflare's managed robots.txt currently answers /robots.txt before the Worker,
+# so crawlers will not see this file until that dashboard setting is turned off.
+# The gated memo at /memo/ is noindex and is not published by this file.
+
+# AI search and user-fetch bots, and the search engines that cite pages.
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+# Training crawlers stay disallowed.
+# To allow one, change its Disallow line to Allow: /
+# Allowing these lets them copy the public pages into a training set. That can
+# help later models mention OpenMerit, and it also puts the pages in corpora
+# the company does not control. It does not publish the gated memo. The search
+# and user-fetch bots above are the ones that can cite openmerit.ai in answers.
+User-agent: GPTBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: *
+Allow: /
+
+Sitemap: https://openmerit.ai/sitemap.xml
