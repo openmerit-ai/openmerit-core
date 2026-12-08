@@ -332,7 +332,7 @@ body.standalone main { min-height: 100vh; display: grid; place-items: start cent
 .sign-in .steps { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 4px; }
 .device-code { font-family: var(--mono); font-size: 15px; letter-spacing: .08em; padding: 2px 8px; border-radius: 6px; background: var(--code-bg); color: var(--code-ink); }
 
-/* The grading loop on a task's page: one card per sampled answer, with its input and answer, then the person's grade and note. */
+/* Grading on a task's page: one card per pair of answers, side by side, then the person's one-click grade and note. */
 .grade-form > p:first-child { margin-bottom: 14px; }
 fieldset.grade { margin: 0 0 12px; min-width: 0; display: grid; gap: 8px; }
 fieldset.grade legend { font-weight: 600; padding: 0; float: left; width: 100%; }
@@ -349,14 +349,14 @@ fieldset.grade legend { font-weight: 600; padding: 0; float: left; width: 100%; 
 .grade-checks { list-style: none; padding: 0; }
 .grade-checks li { display: flex; gap: 8px; align-items: baseline; }
 .grade-checks code { flex: none; }
-.grade-why { display: none; gap: 8px; }
-fieldset.grade:has(input[value="bad"]:checked) .grade-why { display: grid; }
-.grade-rules { display: flex; gap: 14px; flex-wrap: wrap; }
-.grade-rules label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
-.grade-rules input { width: auto; padding: 0; margin: 0; accent-color: var(--green); }
-.grade-warn { color: var(--warning); margin-top: 0; }
-.grade-recheck { display: grid; gap: 4px; }
-.grade-recheck p { margin: 0; }
+.grade-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grade-side { display: grid; gap: 6px; align-content: start; min-width: 0; }
+@media (max-width: 720px) { .grade-pair { grid-template-columns: minmax(0, 1fr); } }
+.compare-row { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
+.compare-row:first-of-type { border-top: 0; }
+.compare-marks { display: flex; gap: 6px; flex-wrap: wrap; }
+.compare-row .note { margin: 0; }
+.compare-more summary { cursor: pointer; padding: 10px 0; color: var(--muted); }
 .answer-options { display: grid; gap: 6px; }
 .answer-options label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; overflow-wrap: anywhere; }
 .answer-options input { accent-color: var(--green); width: auto; padding: 0; margin: 3px 0 0; flex: none; }

@@ -130,8 +130,8 @@ export type Fix =
 
 export interface JobResult {
   status: "picked" | "keep_current" | "baseline_failed" | "below_floor" | "no_cases" | "no_candidates" | "agent_eval_failed" | "not_accepted" | "stopped" | "failed";
-  // The grading loop, when a person graded the run's answers: its rounds, whether they accepted the eval, and the bar the
-  // result was measured against; with "criteria", summary says what the current model misses. Absent when nobody graded.
+  // The bar the result was measured against, for an eval accepted against the criteria, and from the older grading loop its
+  // rounds and whether the eval was accepted; with "criteria", summary says what the current model misses. Absent otherwise.
   grading?: { rounds: number; accepted: boolean; bar: "current" | "criteria"; failedChecks: string[]; summary: string | null; barSet?: { round: number; cases: string[] } | null };
   // Up to 20 cases the current model failed, with the grader's reason; and its passes per kind of case. Absent from reports saved before 24 Nov 2026.
   failedCases?: { caseId: string; kind: string; reason: string }[];
@@ -159,7 +159,15 @@ export interface JobResult {
   basedOn?: string[];
   // How far the verdict can be trusted: what limits it, worst first, and the step that would raise it. Null without a verdict; absent from older reports.
   confidence?: { level: "high" | "medium" | "low"; reasons: string[]; next: string | null } | null;
+  // "try": a task's first run, which tried cheaper models in turn instead of searching every model (Try this model).
+  kind?: "try";
+  // How often the judge agreed with a person's grades: this run's, or the task's kept grades graded again. Absent when nobody graded.
+  agreement?: { agreed: number; total: number; falsePass: number; falseFail: number };
+  // Try this model's before and after: one row per case, the current model's answer next to the suggestion's (or the last
+  // model tried), each with the judge's grade and reason and the person's grade when they graded it.
+  comparison?: { current: string; candidate: string; rows: { caseId: string; kind: string; input: string; current: ComparedAnswer; candidate: ComparedAnswer }[] };
 }
+export interface ComparedAnswer { output: string; pass: boolean; reason?: string; graded?: "good" | "bad" }
 
 // What the user decided about a result's change, as their coding agent sent it with openmerit_answer:
 // approved (the agent applied the edit) or declined. by is the user's ID; name is their name in Clerk, null when the lookup failed.
@@ -168,12 +176,12 @@ export interface Decision { jobId: string; taskId: string; decision: "approved" 
 // GET /api/runs/:id: the saved report once the job has one, with the user's decision on its change.
 export interface Report extends JobResult { jobId: string; task: string; createdAt: string; decision?: Decision | null }
 
-// A job's question. In the grading loop (phase "grading") each is one sampled answer, without the model or the eval's own
-// grade: card lays out the task, what the model saw and did, its answer and the checks (absent from questions asked before
-// it), and the answer is good, bad or unsure, with an optional note after a colon. ifWrong, on the current model's answers,
-// is what a Wrong grade changes. recheck, on a question asked again where the eval disagreed, holds both verdicts.
-export interface GradeCard { label: string; kind: string; caseId: string; writtenBy: string; task: string; input: string; steps: { name: string; arguments: string; result?: string }[]; output: string; checks: { id: string; text: string }[] }
-export interface Question { id: string; kind: "choice" | "multi" | "confirm" | "text"; prompt: string; detail?: string; options?: { value: string; label: string }[]; default?: string | string[] | boolean | number; hint?: string; card?: GradeCard; ifWrong?: string; recheck?: { youSaid: string; evalSays: string } }
+// A job's question. In Try this model's grading (phase "grading") each is one case's pair of answers, the current model's
+// and a cheaper model's as A and B in a random order, without the models or the eval's own grades: card lays out the task,
+// the input and the checks once, then both answers (absent from questions asked before pairs, whose card has no answers).
+// The answer is both, only_a, only_b, neither or unsure, with an optional note after a colon.
+export interface PairCard { kind: string; caseId: string; writtenBy: string; task: string; input: string; checks: { id: string; text: string }[]; answers: { side: "A" | "B"; steps: { name: string; arguments: string; result?: string }[]; output: string }[] }
+export interface Question { id: string; kind: "choice" | "multi" | "confirm" | "text"; prompt: string; detail?: string; options?: { value: string; label: string }[]; default?: string | string[] | boolean | number; hint?: string; card?: PairCard }
 
 // GET /api/runs/:id before then: the job's live state, with report null.
 export interface JobView {

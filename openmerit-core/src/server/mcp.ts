@@ -7,6 +7,7 @@ import { NO_ORGANIZATION, type Auth, type AuthResult, type Identity } from "./au
 import { confirmUrl, type Config } from "./config.ts";
 import type { Answers, JobView } from "./actors/job.ts";
 import { confidenceLine, explain, nearMissLine, paybackLine, reasonFor, type Fix, type JobResult } from "../job/report.ts";
+import { agreementLine } from "../eval/loop.ts";
 import type { AppClient } from "./registry.ts";
 import type { TaskBundle } from "../ranking/index.ts";
 import { bundleProblem, DEFAULT_ENVIRONMENT, redactBundle, rerunJob, runTask, startJob, taskIdFor } from "./start.ts";
@@ -35,13 +36,14 @@ export function describeJob(view: JobView, appUrl: string, decision: Decision | 
   const lines = [`Job ${view.jobId} for ${view.task}: ${view.status} (${view.phase}).`];
   if (view.questions.length) {
     lines.push(view.phase === "grading"
-      ? `It needs a person to grade its answers: show the user each answer below with its whole detail (the task, what the model saw and did, its answer and what a right answer must do), ask whether it is right, and send their verdicts with openmerit_answer, job_id "${view.jobId}", answers keyed by question id: good, bad, or unsure when they cannot tell, which counts for nothing (a question that shows the eval's verdict takes only good or bad). With bad, ask which check it breaks and why, and send it after a colon ("bad: C2: <why>"). Never grade for them. They can also grade on the run's page, ${appUrl}/r/${view.jobId}/.`
+      ? `It needs a person to compare pairs of answers: show the user each case below with its whole detail (the task, the input, Answer A, Answer B and what a right answer must do), ask which answers are right, and send their choice with openmerit_answer, job_id "${view.jobId}", answers keyed by question id: both, only_a, only_b, neither, or unsure when they cannot tell, which counts for nothing, with an optional note after a colon ("only_a: B missed the refund"). One answer of each pair is the current model's and the other a cheaper model's, in a random order: never guess or say which is which, and never grade for them. They can also grade on the run's page, ${appUrl}/r/${view.jobId}/.`
       : `It needs the user. Ask them, then call openmerit_answer with job_id "${view.jobId}" and answers keyed by question id:`);
-    for (const question of view.questions) lines.push(`- [${question.id}] (${question.kind}) ${question.prompt}${question.options ? `\n  Options: ${question.options.map(option => option.value).join(" | ")}` : ""}${question.detail ? `\n  ${question.detail.split("\n").join("\n  ")}` : ""}${question.hint ? `\n  ${question.hint}` : ""}${question.ifWrong ? `\n  If they answer bad, tell them before you send it: ${question.ifWrong}` : ""}`);
+    for (const question of view.questions) lines.push(`- [${question.id}] (${question.kind}) ${question.prompt}${question.options ? `\n  Options: ${question.options.map(option => option.value).join(" | ")}` : ""}${question.detail ? `\n  ${question.detail.split("\n").join("\n  ")}` : ""}${question.hint ? `\n  ${question.hint}` : ""}`);
   }
   const result = view.result;
+  if (result?.kind === "try") lines.push(...beforeAndAfterLines(result));
   if (result?.pick) {
-    lines.push(`Measured pick: ${result.pick.model} on ${result.pick.endpoint}, ${result.pick.passes}/${result.pick.total} cases passed${result.baseline ? ` (current model ${result.baseline.passes}/${result.baseline.total})` : ""}.`);
+    lines.push(`${result.kind === "try" ? "Try this model" : "Measured pick"}: ${result.pick.model} on ${result.pick.endpoint}, ${result.pick.passes}/${result.pick.total} cases passed${result.baseline ? ` (current model ${result.baseline.passes}/${result.baseline.total})` : ""}.${result.kind === "try" ? " It is the first model OpenMerit tried that did as well as the current model, not the cheapest that could: running the task again searches every model." : ""}`);
     const payback = paybackLine(result);
     if (payback) lines.push(payback);
     if (result.edit.edits.length) lines.push("Edits:", ...result.edit.edits.map(edit => `- ${edit.file}:${edit.line}: ${edit.before} → ${edit.after}`));
@@ -69,6 +71,23 @@ export function describeJob(view: JobView, appUrl: string, decision: Decision | 
   if (view.status === "failed" && !result) lines.push(`Fix: ask the user, then call openmerit_recommend with job_id "${view.jobId}" to run the task again.`);
   if (view.error) lines.push(`Error: ${view.error}`);
   return lines.join("\n");
+}
+
+/**
+ * Try this model's before and after, for the coding agent: how both models did and, for each case where they differ, both
+ * answers cut short. The whole comparison is on the run's page.
+ */
+export function beforeAndAfterLines(result: JobResult): string[] {
+  const compared = result.comparison;
+  if (!compared) return [];
+  const mark = (side: { pass: boolean; graded?: string }) => `${side.pass ? "passed" : "failed"}${side.graded ? `, you graded it ${side.graded === "good" ? "right" : "wrong"}` : ""}`;
+  const short = (text: string) => (text.length > 200 ? `${text.slice(0, 199)}…` : text).replace(/\s+/g, " ");
+  const differ = compared.rows.filter(row => row.current.pass !== row.candidate.pass || (row.current.graded && row.candidate.graded && row.current.graded !== row.candidate.graded));
+  const passed = (key: "current" | "candidate") => compared.rows.filter(row => row[key].pass).length;
+  return [
+    `Before and after on ${compared.rows.length} cases: ${compared.current} passed ${passed("current")}, ${compared.candidate} passed ${passed("candidate")}.${result.agreement ? ` ${agreementLine(result.agreement)}` : ""}`,
+    ...(differ.length ? [`Cases where they differ:`, ...differ.map(row => `- ${row.caseId} (${row.kind}): ${compared.current} ${mark(row.current)}: "${short(row.current.output)}"; ${compared.candidate} ${mark(row.candidate)}: "${short(row.candidate.output)}"`)] : []),
+  ];
 }
 
 /** The user's recorded decision on a result's change, in one line. */
@@ -103,6 +122,7 @@ function resultData(result: JobResult): Json {
     top,
     nearMisses: nearMisses.map(item => ({ model: item.model, endpoint: item.endpoint, passes: item.passes, total: item.total, costPerCallUsd: item.costPerCallUsd, cheaperThanCurrent: item.cheaperThanCurrent })),
     reportUrl: result.reportUrl, edit: result.edit, spend: result.spend, fixes: result.fixes ?? [], basedOn: result.basedOn ?? [], approval: result.approval ?? null,
+    ...(result.kind ? { kind: result.kind } : {}), ...(result.agreement ? { agreement: result.agreement } : {}),
     confidence: result.confidence ?? null,
   };
 }

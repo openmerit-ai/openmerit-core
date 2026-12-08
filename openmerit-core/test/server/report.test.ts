@@ -37,10 +37,11 @@ test("an edit replaces only the model ID literal, with the full ID on OpenRouter
   assert.match(moved.instructions ?? "", /Call it on your endpoint acme instead of openrouter\./);
 });
 
-test("a verdict's confidence names what limits it: written, few or unchecked cases, and failures no person confirmed", () => {
+test("a verdict's confidence names what limits it: written, few or unchecked cases, a judge that disagrees with the person, and failures no person confirmed", () => {
   const verdict = { status: "keep_current" as const, repeats: 3, unconfirmedFailures: [] as string[] };
-  // GKS's run: 7 cases OpenMerit wrote, judged, with an eval a person accepted by grading.
-  const written = confidenceOf({ ...verdict, cases: 7, realCases: 0, grader: "judge", checkedByPerson: true })!;
+  const all = (total: number) => ({ agreed: total, total, falsePass: 0, falseFail: 0 });
+  // GKS's run: 7 cases OpenMerit wrote, judged, with a person's grades the judge agreed with.
+  const written = confidenceOf({ ...verdict, cases: 7, realCases: 0, grader: "judge", agreement: all(12) })!;
   assert.equal(written.level, "low");
   assert.deepEqual(written.reasons, [
     "Every case was written by OpenMerit; none comes from your code, tests or production.",
@@ -49,20 +50,24 @@ test("a verdict's confidence names what limits it: written, few or unchecked cas
   assert.match(written.next ?? "", /^To raise it, send real inputs with known answers as examples/);
 
   // Real cases with expected answers, enough of them: nothing limits it.
-  assert.deepEqual(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "expected_output", checkedByPerson: false }), { level: "high", reasons: [], next: null });
+  assert.deepEqual(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "expected_output", agreement: null }), { level: "high", reasons: [], next: null });
   // Both sides of each boundary: 20 cases are enough and 19 are not; half real is enough and under half is not.
-  assert.equal(confidenceOf({ ...verdict, cases: 20, realCases: 10, grader: "expected_output", checkedByPerson: false })!.level, "high");
-  assert.deepEqual(confidenceOf({ ...verdict, cases: 19, realCases: 19, grader: "expected_output", checkedByPerson: false })!.reasons, ["It rests on 19 distinct cases, each run 3 times, so one case can change the verdict."]);
-  const mostlyWritten = confidenceOf({ ...verdict, cases: 20, realCases: 9, grader: "expected_output", checkedByPerson: false })!;
+  assert.equal(confidenceOf({ ...verdict, cases: 20, realCases: 10, grader: "expected_output", agreement: null })!.level, "high");
+  assert.deepEqual(confidenceOf({ ...verdict, cases: 19, realCases: 19, grader: "expected_output", agreement: null })!.reasons, ["It rests on 19 distinct cases, each run 3 times, so one case can change the verdict."]);
+  const mostlyWritten = confidenceOf({ ...verdict, cases: 20, realCases: 9, grader: "expected_output", agreement: null })!;
   assert.deepEqual([mostlyWritten.level, mostlyWritten.reasons], ["medium", ["Only 9 of the 20 cases are real; OpenMerit wrote the rest."]]);
   // A judge counts against it only until a person checks it.
-  assert.equal(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "judge", checkedByPerson: false })!.level, "medium");
-  assert.equal(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "judge", checkedByPerson: true })!.level, "high");
+  assert.equal(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "judge", agreement: null })!.level, "medium");
+  assert.equal(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "judge", agreement: all(12) })!.level, "high");
+  // A judge that agrees with the person on under 90% of their grades counts against it, whichever way it errs: 9 of 10 is enough, 8 of 9 is not.
+  assert.equal(confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "judge", agreement: { agreed: 9, total: 10, falsePass: 1, falseFail: 0 } })!.level, "high");
+  const disagreeing = confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "judge", agreement: { agreed: 8, total: 9, falsePass: 0, falseFail: 1 } })!;
+  assert.deepEqual([disagreeing.level, disagreeing.reasons], ["medium", ["The judge agreed with your grades on 8 of 9 answers; it failed 1 you graded right. Its grades of the other answers may be off as often."]]);
   // One failure nobody confirmed is enough for low, and comes first.
-  const unconfirmed = confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "expected_output", checkedByPerson: false, unconfirmedFailures: ["written-4"] })!;
+  const unconfirmed = confidenceOf({ ...verdict, cases: 30, realCases: 30, grader: "expected_output", agreement: null, unconfirmedFailures: ["written-4"] })!;
   assert.deepEqual([unconfirmed.level, unconfirmed.reasons[0]], ["low", "The current model failed a case no person graded as wrong (written-4), so its expected answers or the checks may be wrong."]);
   // No verdict, no confidence.
-  assert.equal(confidenceOf({ ...verdict, status: "stopped", cases: 30, realCases: 30, grader: "expected_output", checkedByPerson: false }), null);
+  assert.equal(confidenceOf({ ...verdict, status: "stopped", cases: 30, realCases: 30, grader: "expected_output", agreement: null }), null);
 });
 
 test("keeping the current model is no endorsement when it misses the checks too", () => {
@@ -73,4 +78,11 @@ test("keeping the current model is no endorsement when it misses the checks too"
   assert.equal(reasonFor(result(["G1"], "Your current model fails 1 of your checks (G1), and no model OpenMerit tried passes them.") as JobResult, "openai/gpt-4o-mini"),
     "No model OpenMerit tried meets your checks, `openai/gpt-4o-mini` included, so there is nothing to switch to: Your current model fails 1 of your checks (G1), and no model OpenMerit tried passes them.");
   assert.match(reasonFor(result([], "Your current model meets your checks, and no cheaper model OpenMerit tried does.") as JobResult, "openai/gpt-4o-mini"), /^Keep `openai\/gpt-4o-mini`: Your current model meets/);
+});
+
+test("a Try this model run that suggests nothing says it tried a few models, not that none is cheaper, and offers a search only on a saved eval", () => {
+  const model = (status: "measured" | "unavailable") => ({ status }) as JobResult["candidates"][number];
+  const tried = { status: "keep_current", kind: "try", pick: null, top: [], baseline: null, spend: { openmeritUsd: 0, customerUsd: 0 }, candidates: [model("measured"), model("unavailable"), model("measured")] } as unknown as JobResult;
+  assert.equal(reasonFor(tried, "openai/gpt-5.4"), "Keep `openai/gpt-5.4` for now: none of the 2 cheaper models OpenMerit tried did as well, or you graded them worse; the notes say which.");
+  assert.match(reasonFor({ ...tried, evalVersion: 1 }, "openai/gpt-5.4"), /the notes say which\. Run the task again to search every model on the eval your grades accepted\.$/);
 });

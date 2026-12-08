@@ -41,8 +41,8 @@ export const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
  * Offered tools, the fake acts as an agent: it looks the ticket up once, then answers. A model `misuse`
  * picks calls a tool the request does not offer instead, then answers the same.
  */
-/** `writes: false` makes the case writer answer with no cases. */
-export interface FakeModels { url: string; calls: { model: string; ticket: string; auth: string }[]; onCall: ((index: number) => Promise<void>) | null; cost: ((model: string) => number | undefined) | null; keyStatus?: number; misuse?: (model: string) => boolean; writes?: boolean; close: () => Promise<void> }
+/** `writes: false` makes the case writer answer with no cases. A model `capitalizes` answers "Billing" for "billing": the label grader passes it, a strict person does not. */
+export interface FakeModels { url: string; calls: { model: string; ticket: string; auth: string }[]; onCall: ((index: number) => Promise<void>) | null; cost: ((model: string) => number | undefined) | null; keyStatus?: number; misuse?: (model: string) => boolean; capitalizes?: (model: string) => boolean; writes?: boolean; close: () => Promise<void> }
 /** The calls the fake answered as the case writer. */
 export const writerCalls = (models: FakeModels) => models.calls.filter(call => call.ticket.startsWith("writer:"));
 
@@ -78,17 +78,15 @@ export async function fakeModels(): Promise<FakeModels> {
       const text = parsed.messages.filter(message => message.role === "user").map(message => message.content).join("\n");
       // openmerit/ranking's case writer: the same two cases each time, so its second request adds nothing new.
       const writer = parsed.messages[0]?.role === "system" && parsed.messages[0].content.startsWith("You write test cases");
-      // The grading loop's reviser, on the cases' writer model: it adds one criterion from the grades.
-      const reviser = parsed.messages[0]?.role === "system" && parsed.messages[0].content.startsWith("You are OpenMerit Harness revising");
-      const ticket = reviser ? "reviser" : writer ? `writer:${/Write (\d+) cases/.exec(text)?.[1] ?? "?"}` : Object.keys(QUEUES).find(item => text.includes(item)) ?? "";
+      const ticket = writer ? `writer:${/Write (\d+) cases/.exec(text)?.[1] ?? "?"}` : Object.keys(QUEUES).find(item => text.includes(item)) ?? "";
       const index = fake.calls.push({ model: parsed.model, ticket, auth: String(req.headers.authorization ?? "") }) - 1;
       if (fake.onCall) await fake.onCall(index);
       const weak = (eci.get(parsed.model) ?? 200) < WEAK_BELOW;
-      // A writer asked through a harness (the reviser's) gives each input as a list of {name, value}.
+      // A writer asked through a harness gives each input as a list of {name, value}.
       const listed = text.includes("list of {name, value}");
-      const answer = reviser ? JSON.stringify({ criteria: ["The queue is the one the ticket's main problem belongs to."], guardrails: [] })
-        : writer ? JSON.stringify({ cases: Object.entries(fake.writes === false ? {} : WRITTEN).map(([written, queue]) => (listed ? { kind: "typical", input: [{ name: "ticket", value: written }], expected: queue, toolResults: [] } : { input: { ticket: written }, expected: queue })) })
-        : weak ? "other" : QUEUES[ticket] ?? "other";
+      const label = QUEUES[ticket] ?? "other";
+      const answer = writer ? JSON.stringify({ cases: Object.entries(fake.writes === false ? {} : WRITTEN).map(([written, queue]) => (listed ? { kind: "typical", input: [{ name: "ticket", value: written }], expected: queue, toolResults: [] } : { input: { ticket: written }, expected: queue })) })
+        : weak ? "other" : fake.capitalizes?.(parsed.model) ? `${label[0]!.toUpperCase()}${label.slice(1)}` : label;
       const usage = { prompt_tokens: 50, completion_tokens: 2, cost: fake.cost?.(parsed.model) ?? costOf(parsed.model) };
       if (parsed.tools?.length && !parsed.messages.some(message => message.role === "tool")) {
         return chatAnswer(res, parsed, fake.misuse?.(parsed.model) ? { tool: "close_ticket", args: { ticket } } : { tool: "lookup_ticket", args: { ticket } }, usage);
@@ -250,33 +248,29 @@ export function bundle(task = "ticket classifier", unlabeled = true) {
 export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * Polls a job's openmerit_result until it ends, grading its answers on the way as OpenMerit graded them:
- * a person who agrees with the eval on every sample accepts it in the first round.
+ * A person's grade of a pair question, which shows two answers to one ticket without the models: each is right when it
+ * names the ticket's queue exactly, by `truth` when a test's person changed an expected answer. Like the eval's judge, it
+ * grades the answers; the agent eval checks the tool calls.
  */
-/**
- * A person's grade of a grading question, which shows the answer without the eval's own grade: right when the answer
- * names the ticket's queue, by `truth` when a test's person changed an expected answer. Like the eval's judge, it grades
- * the answer; the agent eval checks the tool calls.
- */
-export function personGrade(detail: string, truth: Record<string, string> = QUEUES): "good" | "bad" {
-  const input = /Input:\n([^]*?)\n(?:What it did:|Answer:)/.exec(detail)?.[1] ?? "";
-  const answer = /Answer:\n([^]*?)(?:\nA right answer must:|\nYou said: |$)/.exec(detail)?.[1]?.trim() ?? "";
+export function pairGrade(detail: string, truth: Record<string, string> = QUEUES): "both" | "only_a" | "only_b" | "neither" {
+  const input = /Input:\n([^]*?)\n(?:What A did:|Answer A:)/.exec(detail)?.[1] ?? "";
   const ticket = Object.keys(truth).find(item => input.includes(item));
-  return ticket && answer === truth[ticket] ? "good" : "bad";
+  const right = (side: "A" | "B") => !!ticket && new RegExp(`\\nAnswer ${side}:\\n([^]*?)(?:\\nWhat B did:|\\nAnswer B:|\\nA right answer must:|$)`).exec(detail)?.[1]?.trim() === truth[ticket];
+  const [a, b] = [right("A"), right("B")];
+  return a && b ? "both" : a ? "only_a" : b ? "only_b" : "neither";
 }
 
 /**
- * Polls openmerit_result until the job finishes. A grading round is graded as a person would (personGrade),
- * relayed by the coding agent and confirmed by the same caller as the person, as the app would.
+ * Runs a job to its end, grading each pair as a person would (pairGrade), relayed by the coding agent and confirmed by the
+ * same caller as the person, as the app would. `onGrades` sees each set of grading questions.
  */
-/** Runs a job to its end, grading each answer as a person would; `onGrades` sees each set of grading questions. */
 export async function untilDone<T extends { text: string; data: Record<string, unknown> }>(agent: { tool: (name: string, args: Record<string, unknown>) => Promise<T>; api: (path: string, init?: RequestInit) => Promise<{ status: number; body: unknown }> }, jobId: string, timeoutMs = 180_000, onGrades?: (questions: { id: string; prompt: string; detail: string }[]) => void, truth?: Record<string, string>): Promise<T> {
   return waitFor(async () => {
     const value = await agent.tool("openmerit_result", { job_id: jobId });
     if (value.data.status === "needs_input" && value.data.phase === "grading") {
       const questions = value.data.questions as { id: string; prompt: string; detail: string }[];
       onGrades?.(questions);
-      const held = await agent.tool("openmerit_answer", { job_id: jobId, answers: Object.fromEntries(questions.map(question => [question.id, personGrade(question.detail, truth)])) });
+      const held = await agent.tool("openmerit_answer", { job_id: jobId, answers: Object.fromEntries(questions.map(question => [question.id, pairGrade(question.detail, truth)])) });
       const confirmation = held.data.confirmation as { id: string } | undefined;
       if (!confirmation) throw new Error(`Grades were not held for confirmation: ${held.text}`);
       await agent.api(`/api/confirmations/${confirmation.id}`, { method: "POST", body: JSON.stringify({ confirm: true }) });

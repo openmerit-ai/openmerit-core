@@ -363,7 +363,7 @@ export function apiRoutes(deps: AppDeps) {
       if (report) return json(200, { ...(report.json as JobResult), ...explain(report.json as JobResult), decision: await account.decision(jobId) });
       return json(200, { ...await client.job.get([jobId]).status(), report: null });
     }
-    // Answers to a running job's questions, such as a member's grades in the grading loop ({"grade_<task>_r1_1": "bad: <why>"}).
+    // Answers to a running job's questions, such as a member's pair grades in Try this model ({"grade_<task>_t1_1": "only_a: <why>"}).
     if ((match = /^\/api\/runs\/([\w-]+)\/answers$/.exec(path)) && method === "POST") {
       const jobId = match[1]!;
       if (!await account.job(jobId)) return error(404, "No such run in this account.");

@@ -1,6 +1,9 @@
-// A job's result and its report: scores and picks, never raw model outputs. The same result goes to
-// the coding agent through openmerit_result, to /api/runs/:id as JSON, and to /api/r/:id.md as Markdown.
+// A job's result and its report: scores and picks. The same result goes to the coding agent through
+// openmerit_result, to /api/runs/:id as JSON, and to /api/r/:id.md as Markdown. Model outputs appear only in
+// a first run's before and after (`comparison`), redacted, for the account's own members: the Markdown report,
+// which a public link can share, leaves them out.
 import type { CatalogueModel, GraderKind, ResolvedGuardrails } from "../engine/index.ts";
+import { agreementLine, type Agreement, type Comparison } from "../eval/loop.ts";
 import { agentBundle } from "../connectors/agent-bundle.ts";
 import { OPENROUTER, type Option, type Provisional } from "./pool.ts";
 import type { TaskBundle } from "../ranking/index.ts";
@@ -44,7 +47,7 @@ export type Fix =
 export interface JobResult {
   /** `stopped`: the budget ran out before the finalists were measured; `failed`: a step failed for good. The report has what was measured until then. */
   /** `below_floor`: the current model passed under 80% of its own eval, which therefore cannot tell models apart. */
-  /** `not_accepted`: after the last round of the grading loop, the eval still disagreed with a person's grades. */
+  /** `not_accepted`: after the last round of the grading loop, which Try this model replaced, the eval still disagreed with a person's grades; only older reports have it. */
   status: "picked" | "keep_current" | "baseline_failed" | "below_floor" | "no_cases" | "no_candidates" | "agent_eval_failed" | "not_accepted" | "stopped" | "failed";
   /** Up to 20 cases the current model failed, each with the grader's one redacted sentence. Absent from reports saved before it was added. */
   failedCases?: { caseId: string; kind: string; reason: string }[];
@@ -76,8 +79,8 @@ export interface JobResult {
   /** The evidence each decision used, by openmerit/engine's quality rule, such as "Grader: the expected labels of your examples, from agent-bundle". Absent from reports saved before it was added. */
   basedOn?: string[];
   /**
-   * The grading loop, when a person graded the run's answers: how many rounds it took, whether they
-   * accepted the eval, and the bar the result was measured against. With the `criteria` bar the pick is
+   * The bar the result was measured against, for an eval a person accepted against the criteria; older reports from
+   * the grading loop also give its rounds and whether they accepted the eval (new runs give 0 rounds). With the `criteria` bar the pick is
    * the cheapest model that meets the eval's checks, even when it costs more, and `summary` says so in
    * one sentence. `barSet` names the cases whose current-model answer a person graded as wrong, which set that bar. Absent when nobody graded, as for watch jobs and evals OpenMerit wrote no case of.
    */
@@ -86,6 +89,12 @@ export interface JobResult {
   approval?: { id: string; kind: "confirm"; default: false; prompt: string; detail: string } | null;
   /** How far the verdict can be trusted (`confidenceOf`); null without a verdict, such as a stopped run. Absent from older reports. */
   confidence?: Confidence | null;
+  /** `try`: a task's first run, which tried cheaper models in turn instead of searching (Try this model). Absent from a search. */
+  kind?: "try";
+  /** How often the judge agreed with a person's grades: this run's, or the task's kept grades graded again. Absent when nobody graded. */
+  agreement?: Agreement;
+  /** Try this model's before and after: the current model's answers next to the suggestion's (or the last model tried), with their grades. */
+  comparison?: Comparison;
 }
 
 /** How far a verdict can be trusted: `reasons` are what limits it, worst first; `next` is the step that would raise it most. */
@@ -93,10 +102,12 @@ export interface Confidence { level: "high" | "medium" | "low"; reasons: string[
 
 /** Distinct cases below which one case can decide a verdict. */
 export const ENOUGH_CASES = 20;
+/** The share of a person's grades the judge must agree with before its grades of the other answers are trusted. */
+export const AGREEMENT = 0.9;
 
 /**
  * The verdict's confidence, from what it rests on: real or written cases, how many, whether a person checked the
- * grader, and, against the criteria, cases the current model failed that no person graded wrong. Each limit is one
+ * grader and how often it agreed with them, and, against the criteria, cases the current model failed that no person graded wrong. Each limit is one
  * reason; one makes it medium, two or more, or any unconfirmed failure, low. Mostly written cases count as one limit.
  */
 export function confidenceOf(input: {
@@ -104,8 +115,8 @@ export function confidenceOf(input: {
   /** Distinct cases measured, and how many of them are real (examples, recorded traces, the customer's eval items). */
   cases: number; realCases: number; repeats: number;
   grader: GraderKind | null;
-  /** A person accepted the eval by grading its answers, in this run or an earlier one. */
-  checkedByPerson: boolean;
+  /** How often the judge agreed with a person's grades of the eval's answers, in this run or earlier ones; null when nobody graded. */
+  agreement: Agreement | null;
   /** Cases the current model failed that no person graded wrong, measured against the criteria. */
   unconfirmedFailures: readonly string[];
 }): Confidence | null {
@@ -119,10 +130,14 @@ export function confidenceOf(input: {
   if (!input.realCases) limits.push({ reason: "Every case was written by OpenMerit; none comes from your code, tests or production.", next: realNext });
   else if (input.realCases * 2 < input.cases) limits.push({ reason: `Only ${input.realCases} of the ${input.cases} cases are real; OpenMerit wrote the rest.`, next: realNext });
   if (input.cases < ENOUGH_CASES) limits.push({ reason: `It rests on ${input.cases} distinct case${input.cases === 1 ? "" : "s"}${input.repeats > 1 ? `, each run ${input.repeats} times` : ""}, so one case can change the verdict.`, next: `add examples until the eval has at least ${ENOUGH_CASES} cases` });
-  if (!input.checkedByPerson && (input.grader === "judge" || input.grader === "written_answer")) {
+  const checked = input.agreement?.total ?? 0;
+  if (!checked && (input.grader === "judge" || input.grader === "written_answer")) {
     limits.push(input.grader === "judge"
       ? { reason: "A model judged the answers against criteria inferred from your code, and no person has checked its grades.", next: "grade a run's answers so a person checks the judge" }
       : { reason: "OpenMerit wrote the expected answers, and no person has checked them.", next: "confirm the written cases' answers when the run asks" });
+  }
+  if (checked && input.agreement!.agreed < checked * AGREEMENT) {
+    limits.push({ reason: `${agreementLine(input.agreement!)} Its grades of the other answers may be off as often.`, next: "read the answers it graded differently from you and fix the eval's checks in the app" });
   }
   const level = input.unconfirmedFailures.length || limits.length >= 2 ? "low" : limits.length ? "medium" : "high";
   return { level, reasons: limits.map(limit => limit.reason), next: limits[0] ? `To raise it, ${limits[0].next}.` : null };
@@ -182,6 +197,11 @@ export function reasonFor(result: JobResult, current: string | null): string {
         ? `No model OpenMerit tried meets your checks, ${named} included, so there is nothing to switch to: ${result.grading.summary}`
         : `Keep ${named}: ${result.grading.summary}`;
     }
+    // Try this model tried a few cheaper models, not every one: say so, and that a search may still find one.
+    if (result.kind === "try") {
+      const tried = result.candidates.filter(item => item.status !== "unavailable").length;
+      return `Keep ${named} for now: none of the ${tried} cheaper model${tried === 1 ? "" : "s"} OpenMerit tried did as well, or you graded ${tried === 1 ? "it" : "them"} worse; the notes say which.${result.evalVersion === undefined ? "" : " Run the task again to search every model on the eval your grades accepted."}`;
+    }
     const best = result.top[0];
     const baseline = result.baseline;
     return best && baseline
@@ -219,7 +239,8 @@ export function renderMarkdown(input: { jobId: string; bundle: TaskBundle; resul
   for (const item of [result.baseline, ...result.candidates].filter((value): value is MeasuredModel => value !== null)) {
     lines.push(`| \`${item.model}\`${item.inCatalogue ? "" : " (measured only)"} | ${item.endpoint} | ${item.funding === "openmerit" ? "OpenMerit" : "you"} | ${item.stage} | ${item.status === "unavailable" ? "unavailable" : rate(item.passes, item.total)} | ${usd(item.costPerCallUsd)}${item.costIsEstimate ? " (estimate)" : ""} | ${item.latencyMs === null ? "–" : `${item.latencyMs} ms`} | ${item.role === "baseline" ? "current" : item.qualified ? "yes" : "no"} |`);
   }
-  lines.push("", `Searched ${result.search.pool} ranked models${result.search.unplaced ? ` and ${result.search.unplaced} placed by measurement only` : ""} on ${result.search.samples.length} sample cases, then finalists and challengers on all ${result.cases.total} cases (${result.cases.fromExamples} from your examples, ${result.cases.written} written).`);
+  if (result.kind === "try") lines.push("", `Tried ${result.candidates.length} cheaper model${result.candidates.length === 1 ? "" : "s"} in turn, once each on all ${result.cases.total} cases (${result.cases.fromExamples} from your examples, ${result.cases.written} written), instead of searching every model.`);
+  else lines.push("", `Searched ${result.search.pool} ranked models${result.search.unplaced ? ` and ${result.search.unplaced} placed by measurement only` : ""} on ${result.search.samples.length} sample cases, then finalists and challengers on all ${result.cases.total} cases (${result.cases.fromExamples} from your examples, ${result.cases.written} written).`);
   const misses = nearMissLine(result);
   if (misses) lines.push("", misses);
   if (result.search.shortfall) lines.push("", result.search.shortfall);

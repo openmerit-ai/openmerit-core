@@ -1,11 +1,11 @@
 // `openmerit/engine`: the parts of Scout the local CLI and the cloud app share. Pure TypeScript with
 // no Node.js-only imports at load time: the task-evaluation policy, the search over an ordered ladder, the catalogue types, the
 // spend ledger, the task result, the pool rule, the provisional pick, the proposed edit, the evidence and its quality rule, the connector ports, the guardrail resolver, the agent-eval rule and the redaction rules.
-export { binarySearch, trialOption, challengers, order, outward, CandidateUnavailable, SAMPLE_SIZE, FINALISTS, CHALLENGERS, type Rung, type Ranked, type Stage, type SearchResult, type ChallengerOptions } from "./search.ts";
+export { binarySearch, challengers, order, outward, CandidateUnavailable, SAMPLE_SIZE, FINALISTS, CHALLENGERS, type Rung, type Ranked, type Stage, type SearchResult, type ChallengerOptions } from "./search.ts";
 export { evaluateTask, stableSample, ungradableNotice, meetsCriteria, CRITERIA_PASS_RATE, score, shortfall, rankTop, newProgress, byKind, floorNote, EndChallengers, DEFAULT_REPEATS, TOP, EVAL_FLOOR, MIN_SAVING, SMALL_EVAL, type KindRate, type EvaluateInput, type EvaluateResult, type Evaluated, type Measurement, type MeasureCall, type Progress, type Rules, type Score, type Shortfall, type Criteria } from "./evaluate.ts";
 export { pool, ladder, blendedPrice, eligible, type Needs } from "./pool.ts";
 export { taskResult, criteriaSummary, modelResult, baselineResult, qualificationNote, cheaperThanCurrent, type ModelResult, type TaskResult, type Described } from "./result.ts";
-export { provisionalPick, type Provisional } from "./provisional.ts";
+export { provisionalPick, tryOrder, TRY_MODELS, type Provisional } from "./provisional.ts";
 export { proposeEdit, editRef, respell, writtenId, type CodeRef, type Edit, type EditTarget, type ProposedChange } from "./change.ts";
 export { CATALOGUE_FORMAT, catalogueIndex, requestPrice, type Catalogue, type CatalogueModel } from "./catalogue.ts";
 export { parseCSV, parseEciScores, parseEciEstimates, ECI_ATTRIBUTION, ECI_SCORES_URL, type EciRow, type EciEstimate, type EciSource } from "./eci.ts";

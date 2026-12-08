@@ -5,31 +5,29 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClient } from "rivetkit/client";
 import type { Registry } from "../../src/server/registry.ts";
-import { evaluateTask, trialOption } from "../../src/server/engine.ts";
+import { evaluateTask, tryOrder, TRY_MODELS } from "../../src/server/engine.ts";
 import { buildPool } from "../../src/job/pool.ts";
 import type { TaskBundle } from "../../src/ranking/index.ts";
 import { bundle, caller, CLERK, costOf, crash, fakeModels, startApp, stop, subscribe, sum, untilDone, waitFor, writerCalls, WEAK_BELOW, WRITTEN, TICKETS, catalogue, type Data, type Result } from "./helpers.ts";
 
 /**
- * What the job's policy does with the fake's answers: the grading trial (trialOption) and then openmerit/engine's
- * evaluateTask over the pool the job builds, three runs of the bundle's six labelled examples and both written
- * cases, with a measure that passes a model on every case unless the fake answers it wrongly. The search reads
- * the trial's runs back: the current model's, and its first screen of a model the trial ran. Returns the model calls it
- * makes, what they cost, and its Top 3, which the job must match.
+ * What the job's policy does with the fake's answers: a first run's Try this model, openmerit/engine's evaluateTask over
+ * the pool the job builds, trying cheaper models in tryOrder, three runs of the current model on the bundle's six labelled
+ * examples and both written cases, and one of each model tried, with a measure that passes a model on every case unless
+ * the fake answers it wrongly, and a person who confirms the first that matches. Returns the model calls it makes, what
+ * they cost, and its Top 3, which the job must match.
  */
 async function cliPolicy(task: string) {
   const pool = buildPool({ catalogue, endpoints: [{ id: "openrouter", kind: "openrouter", baseUrl: "https://openrouter.test/v1", allowedModels: "all", funding: "openmerit" }], bundle: bundle(task, false) as TaskBundle, guardrails: {} });
   const cases = [...Object.keys(TICKETS).slice(0, 6), ...Object.keys(WRITTEN)];
   let calls = 0, spend = 0;
   const strongModel = (model: string) => (catalogue.models.find(item => item.id === model)?.eci ?? 200) >= WEAK_BELOW;
-  const tried = new Set<string>();
-  // The current model passes every case in the fake, so the trial moves down until a model fails one.
-  await trialOption(pool.ranked, async option => { calls += cases.length; spend += cases.length * costOf(option.model); tried.add(option.key); return !strongModel(option.model); });
   const evaluated = await evaluateTask({
     ladder: pool.ranked, unplaced: pool.unplaced, strength: item => item.eci ?? -Infinity, items: cases, repeats: 3, baselinePrice: pool.baseline!.price,
-    measure: async (option, items, call) => {
+    trying: { order: tryOrder(pool.ranked, pool.baseline!.eci), max: TRY_MODELS, confirm: async () => true },
+    measure: async (option, items) => {
       const model = (option ?? pool.baseline!).model, ids = items ?? cases;
-      if (!(option && tried.has(option.key) && call.role === "screen" && call.repeat === 1)) { calls += ids.length; spend += ids.length * costOf(model); }
+      calls += ids.length; spend += ids.length * costOf(model);
       const strong = strongModel(model);
       return { items: Object.fromEntries(ids.map(id => [id, strong])), costUsd: ids.length * costOf(model) };
     },
@@ -44,7 +42,7 @@ test("a measure step replayed after a crash does not count its spend twice", asy
   try {
     await subscribe(app, "org_replay");
     const agent = () => caller(app, "test:user_s:org_replay:admin");
-    // The fourth measured call is in the current model's first trial step, sent with three others, some of them settled. Then the node dies.
+    // The fourth measured call is in the current model's first run, sent with three others, some of them settled. Then the node dies.
     let crashed: Promise<void> | null = null;
     models.onCall = async () => { if (models.calls.filter(call => !call.ticket.startsWith("writer:")).length === 4) { models.onCall = null; crashed = crash(app); await crashed; } };
     const started = await agent().tool("openmerit_recommend", { bundle: bundle("replayed classifier", false) });
@@ -83,7 +81,7 @@ test("a job whose actor a deploy's drain stops in the middle of a measure step r
   try {
     await subscribe(app, "org_drain");
     const agent = () => caller(app, "test:user_d:org_drain:admin");
-    // Hold the thirtieth model call, past the current model's three trial runs of 8 cases, in the trial's cheaper model, until the new version has taken the job.
+    // Hold the thirtieth model call, past the current model's three runs of 8 cases, in the first cheaper model Try this model runs, until the new version has taken the job.
     let held = false, reached!: () => void;
     const reachedHold = new Promise<void>(resolve => { reached = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });

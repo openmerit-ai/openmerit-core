@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approve, basedOn, binarySearch, trialOption, CandidateUnavailable, CRITERIA_PASS_RATE, criteriaSummary, EVAL_FLOOR, meetsCriteria, MIN_SAVING, challengers, checkAgent, evaluateTask, stableSample, mergeEvidence, MemoryLedger, proposeEdit, strongest, taskResult, type EvidencePart, type CatalogueModel, resolveGuardrails, type AgentRun, type Ledger, type MeasureCall, type Rung } from "../src/engine/index.ts";
+import { approve, basedOn, binarySearch, CandidateUnavailable, CRITERIA_PASS_RATE, criteriaSummary, EVAL_FLOOR, meetsCriteria, MIN_SAVING, challengers, checkAgent, evaluateTask, stableSample, mergeEvidence, MemoryLedger, proposeEdit, strongest, taskResult, tryOrder, type EvidencePart, type CatalogueModel, resolveGuardrails, type AgentRun, type Ledger, type MeasureCall, type Rung } from "../src/engine/index.ts";
 
 test("the search keeps a ladder's own order, and unplaced options are always challengers", async () => {
   // Vendor tiers: no ECI, and an order that is neither alphabetical nor by price.
@@ -18,35 +18,6 @@ test("the search keeps a ladder's own order, and unplaced options are always cha
   const fineTune: Rung = { key: "acme/fraud-ft", price: null };
   assert.deepEqual(challengers(tiers, searched.selected!, tried, { unplaced: [fineTune] }).map(item => item.key), ["large", "acme/fraud-ft"]);
   assert.deepEqual(challengers(tiers, { key: "unpriced", price: null }, tried, { unplaced: [fineTune] }).map(item => item.key), ["acme/fraud-ft"]);
-});
-
-test("the grading trial runs the search's first probe, and moves down the weaker half while it finds nothing to grade", async () => {
-  const ladder = (keys: string[]): Rung[] => keys.map(key => ({ key, price: 1 }));
-  const seven = ladder(["a", "b", "c", "d", "e", "f", "g"]), six = ladder(["a", "b", "c", "d", "e", "f"]);
-  const firstProbe = async (rungs: Rung[]) => (await binarySearch(rungs, async () => true, 1)).trials[0]!.candidate.key;
-  const trial = async (rungs: Rung[], finds: (key: string) => boolean | "unavailable") => {
-    const ran: string[] = [];
-    const picked = await trialOption(rungs, async rung => {
-      const found = finds(rung.key);
-      if (found === "unavailable") throw new CandidateUnavailable(`${rung.key} cannot run`);
-      ran.push(rung.key);
-      return found;
-    });
-    return { picked: picked?.key ?? null, ran };
-  };
-  // Odd and even ladders start where the binary search does.
-  assert.deepEqual(await trial(seven, () => true), { picked: "d", ran: ["d"] });
-  assert.equal(await firstProbe(seven), "d");
-  assert.deepEqual(await trial(six, () => true), { picked: "c", ran: ["c"] });
-  assert.equal(await firstProbe(six), "c");
-  // Nothing to grade moves to the middle of the weaker half, down to the weakest.
-  assert.deepEqual(await trial(seven, key => key === "a"), { picked: "a", ran: ["d", "b", "a"] });
-  assert.deepEqual(await trial(seven, () => false), { picked: "a", ran: ["d", "b", "a"] }, "the weakest that ran when none finds anything");
-  // An option that cannot run is dropped, as the search drops it, and the last one that ran stays the answer.
-  assert.deepEqual(await trial(seven, key => (key === "d" ? "unavailable" : key === "c")), { picked: "c", ran: ["c"] });
-  assert.deepEqual(await trial(seven, key => (key === "b" ? "unavailable" : false)), { picked: "a", ran: ["d", "a"] });
-  assert.deepEqual(await trial(seven, () => "unavailable"), { picked: null, ran: [] });
-  assert.deepEqual(await trial([], () => true), { picked: null, ran: [] });
 });
 
 test("challengers are capped at the leader's list price, or at the ceiling the caller passes", () => {
@@ -427,6 +398,47 @@ test("a small eval screens on every case and retries a single miss on it; a fail
   const traded = await run((option, id, call) => option ? id !== "i1" || call.role === "screen" : id !== "i2");
   assert.deepEqual([traded.x.status, traded.x.score, traded.result.baseline.score], ["measured", 11 / 12, 11 / 12]);
   assert.deepEqual([traded.x.shortfall, traded.x.regressed, traded.result.status], ["regressed", ["i1"], "no_qualified"]);
+});
+
+test("Try this model tries cheaper models in turn, once each, until one matches the current model, costs less and is confirmed; at most `max` that ran count", async () => {
+  // Ten items the current model always passes, at $0.01 a call. "miss" fails one, "dear" matches but saves under MIN_SAVING,
+  // "turned" matches but the caller turns it down, "down" cannot run, "good" and "later" match.
+  const items = Array.from({ length: 10 }, (_, index) => `i${index + 1}`);
+  const cost: Record<string, number> = { miss: 0.001, dear: 0.0095, turned: 0.002, good: 0.004, later: 0.003 };
+  const run = async (order: string[], max = 3) => {
+    const calls: string[] = [], asked: string[] = [];
+    const result = await evaluateTask({
+      ladder: order.map(key => ({ key, price: 1 })), strength: () => 1, items, repeats: 3, baselinePrice: 10,
+      sample: () => { throw new Error("Try this model draws no sample"); },
+      trying: { order: order.map(key => ({ key, price: 1 })), max, confirm: async item => { asked.push(item.option.key); return item.option.key === "turned" ? "you graded it worse on i3" : true; } },
+      measure: async (option: Rung | null, ids: readonly string[] | null, call: MeasureCall) => {
+        calls.push(`${option?.key ?? "current"}:${call.role}:${ids!.length}`);
+        if (option?.key === "down") throw new CandidateUnavailable("down cannot run");
+        return { items: Object.fromEntries(ids!.map(id => [id, !(option?.key === "miss" && id === "i3")])), costUsd: ids!.length * (option ? cost[option.key]! : 0.01) };
+      },
+    });
+    return { calls, asked, result, of: (key: string) => result.candidates.find(item => item.option.key === key)! };
+  };
+  const tried = await run(["miss", "dear", "turned", "good", "later"], 5);
+  // The current model's three runs, then one run of every item per option, with no screen; the search never starts.
+  assert.deepEqual(tried.calls, ["current:baseline:10", "current:baseline:10", "current:baseline:10", "miss:final:10", "dear:final:10", "turned:final:10", "good:final:10"]);
+  assert.deepEqual(tried.asked, ["turned", "good"], "only a model that matches and saves enough is shown to the person");
+  assert.deepEqual([tried.of("miss").shortfall, tried.of("dear").qualified, tried.of("turned").shortfall, tried.of("turned").reason], ["score", true, "graded", "you graded it worse on i3"]);
+  // Only the model the person confirmed is picked: "dear" qualifies but was never shown to them.
+  assert.deepEqual([tried.result.status, tried.result.top.map(item => item.option.key), tried.result.cheaper.map(item => item.option.key), tried.result.search], ["ranked", ["good"], ["good"], null]);
+  // The cap counts the models that ran: "down" cannot run, so the third that ran is "turned", and nothing is suggested.
+  const capped = await run(["miss", "down", "dear", "turned", "good"]);
+  assert.deepEqual([capped.calls.filter(call => !call.startsWith("current")).map(call => call.split(":")[0]), capped.result.top.length, capped.result.status], [["miss", "down", "dear", "turned"], 0, "no_qualified"]);
+  assert.equal(capped.of("down").status, "unavailable");
+});
+
+test("Try this model's order: models the catalogue rates as capable as the current one, cheapest first, then the rest, most capable first", () => {
+  const options = [
+    { key: "weak-cheap", eci: 100, price: 0.1 }, { key: "equal-dear", eci: 150, price: 3 }, { key: "strong-mid", eci: 170, price: 1 },
+    { key: "near", eci: 145, price: 0.2 }, { key: "unpriced", eci: 160, price: null },
+  ];
+  assert.deepEqual(tryOrder(options, 150).map(item => item.key), ["strong-mid", "equal-dear", "unpriced", "near", "weak-cheap"]);
+  assert.deepEqual(tryOrder(options, null).map(item => item.key), ["strong-mid", "unpriced", "equal-dear", "near", "weak-cheap"], "without the current model's ECI, by capability alone");
 });
 
 test("a provisional pick listed under the cheapest qualified model is measured, so the task's last pick is not dropped for a dearer one", async () => {

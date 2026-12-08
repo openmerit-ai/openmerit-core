@@ -84,18 +84,18 @@ describe("evals", () => {
     assert.deepEqual([unchanged.accepted!.version, unchanged.accepted!.cases.length, unchanged.accepted!.runs], [2, edited.length, 1], "a run does not change the accepted eval");
 
     // The task changes: the agent sends a different prompt. The eval reopens with the new example, and the run the agent
-    // started grades that draft with the person before it searches; accepting it makes version 3 on the changed prompt.
+    // started tries cheaper models on that draft with the person's grades, which accept it as version 3 on the changed prompt.
     const changed = { ...withExample, prompt: { system: "You route support tickets for the EU team.", messages: [{ role: "user", content: "Ticket: {{ticket}}" }] } };
     const reopening = await me.tool("openmerit_recommend", { bundle: changed, environment: "acme/app" });
     assert.equal(reopening.isError, false, reopening.text);
-    assert.match(reopening.text, /Before it searches, you grade answers/, "its estimate counts the grading trial");
+    assert.match(reopening.text, /It tries up to \d cheaper models in turn/, "its estimate counts Try this model");
     const reopened = (await me.api<EvalView>(evalUrl)).body;
     assert.deepEqual([reopened.draft!.reason, reopened.draft!.changed, reopened.accepted!.version], ["task_changed", ["prompt"], 2]);
     assert.ok(reopened.draft!.cases.some(item => item.input.ticket === "A ticket nobody has seen"), "the changed task's new example joins the draft");
     assert.equal((await me.api(`${evalUrl}/draft`, { method: "DELETE" })).status, 409, "a changed task's draft cannot be discarded");
     const grading = await waitFor(result(reopening.data.job_id as string), value => finished(value) || value.data.phase === "grading");
     assert.equal(grading.data.phase, "grading", grading.text);
-    assert.match(grading.text, /The task changed since eval version 2 was accepted, so this run grades its draft with you/);
+    assert.match(grading.text, /The task changed since eval version 2 was accepted, so this run asks you to grade answers on its draft/);
     // The person grades as they edited the eval: the March invoice belongs to account.
     const reopenedDone = await untilDone(me, reopening.data.job_id as string, undefined, undefined, { ...TICKETS, ...WRITTEN, "Where is my invoice for March?": "account" });
     assert.equal(reopenedDone.data.status, "done", reopenedDone.text);

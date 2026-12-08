@@ -18,6 +18,9 @@
 //    the current model, or recommends a dearer model, without measuring it.
 // 5. A model qualifies when it scores at least what the current model scores, meets the threshold and
 //    is within the latency limit. The Top 3 are the qualified ones, cheapest per item first.
+// With `trying` (Try this model, a task's first run), steps 2 to 4 are replaced: the caller's options run
+// every item once, in its order, until one qualifies, costs at least MIN_SAVING less per item and the
+// caller's `confirm` accepts it, such as a person comparing its answers with the current model's.
 import { binarySearch, CandidateUnavailable, challengers, CHALLENGERS, FINALISTS, SAMPLE_SIZE, type Rung, type SearchResult, type Stage } from "./search.ts";
 
 export const DEFAULT_REPEATS = 3;
@@ -107,8 +110,8 @@ const ends = (error: unknown): error is Error => error instanceof Error && error
 export interface Score { passes: number; total: number; score: number | null; costPerItemUsd: number | null; costIsEstimate: boolean; latencyMs: number | null }
 
 /** Why a measured model did not qualify, or null when it did. `criteria`: it missed the task's criteria. */
-/** `regressed`: it failed, in most of its runs, an item the current model passed in every run. */
-export type Shortfall = "unmeasured" | "score" | "regressed" | "criteria" | "threshold" | "latency" | null;
+/** `regressed`: it failed, in most of its runs, an item the current model passed in every run. `graded`: it qualified, but `trying`'s confirm turned it down. */
+export type Shortfall = "unmeasured" | "score" | "regressed" | "criteria" | "threshold" | "latency" | "graded" | null;
 
 export interface Rules {
   /** The lowest pass rate (0 to 1) that qualifies, such as an eval's own threshold. */
@@ -173,6 +176,13 @@ export interface EvaluateInput<T extends Rung> {
   /** Picks `count` screening items from `reliable`, the same ones on a replay. */
   sample: (reliable: readonly string[], count: number) => readonly string[] | Promise<readonly string[]>;
   progress?: Progress<T>;
+  /**
+   * Try this model, in place of the search, the challengers and the provisional pick: the options of `order` run
+   * every item once, in turn, until one qualifies, costs at least MIN_SAVING less per item than the current
+   * model, and `confirm` accepts it. Its `reason` says why when it does not, and the next option runs. At most
+   * `max` options run; one that cannot run does not count.
+   */
+  trying?: { order: readonly T[]; max: number; confirm: (item: Evaluated<T>) => Promise<boolean | string> } | null;
   /** Called as the evaluation goes, such as to show the search path while it runs. */
   on?: {
     trial?: (trial: { stage: Stage; option: T; measurement: Measurement; accepted: boolean }) => void;
@@ -367,7 +377,7 @@ export async function evaluateTask<T extends Rung>(input: EvaluateInput<T>): Pro
 
   // 2. The samples: the whole pool, or SMALL_EVAL items drawn from a larger one. Five items decided too
   // much by chance, and evals with written cases are rarely under twenty; a single miss is retried on itself.
-  const samples = pool.length <= SMALL_EVAL ? [...pool] : [...await input.sample(pool, SMALL_EVAL)];
+  const samples = input.trying ? [] : pool.length <= SMALL_EVAL ? [...pool] : [...await input.sample(pool, SMALL_EVAL)];
   const entry = (option: T, stage: Stage, provisional: boolean): Evaluated<T> => {
     let found = tried.get(option.key);
     if (!found) {
@@ -409,9 +419,9 @@ export async function evaluateTask<T extends Rung>(input: EvaluateInput<T>): Pro
     on.trial?.({ stage, option, measurement, accepted });
     return accepted;
   };
-  const full = async (option: T, stage: Stage, provisional = false): Promise<void> => {
+  const full = async (option: T, stage: Stage, provisional = false, count = repeats): Promise<void> => {
     const tracked = entry(option, stage, provisional);
-    for (let repeat = 1; repeat <= repeats; repeat++) {
+    for (let repeat = 1; repeat <= count; repeat++) {
       let run: Measurement | null;
       try {
         run = await settled(option, live(items), { role: "final", stage, repeat, ...(provisional ? { provisional: true as const } : {}) });
@@ -427,12 +437,6 @@ export async function evaluateTask<T extends Rung>(input: EvaluateInput<T>): Pro
     Object.assign(tracked, { status: "measured", ...score(tracked.runs) });
   };
 
-  // 3. The search and the finalists.
-  const search = await binarySearch(input.ladder, (option, stage) => screen(option, stage), FINALISTS);
-  on.searched?.(search);
-  // With no model passing the search, only unplaced options and the provisional pick are left to try.
-  for (const finalist of search.finalists) await full(finalist, tried.get(finalist.key)?.stage ?? "search");
-
   /** Leaves out of every run kept so far the items found ungradable since, so every model is scored on the same items. */
   const restrip = () => {
     if (!excluded.size) return;
@@ -444,9 +448,48 @@ export async function evaluateTask<T extends Rung>(input: EvaluateInput<T>): Pro
     }
     reliable = reliableOf(); baseline = baselineOf();
   };
+  const cheaperThanBaseline = (item: Evaluated<T>) => item.costPerItemUsd !== null && (baseline.costPerItemUsd === null || item.costPerItemUsd <= baseline.costPerItemUsd * (1 - MIN_SAVING));
+  const judged = (item: Evaluated<T>) => {
+    item.shortfall = shortfall({ measured: item.status === "measured", score: item.score, latencyMs: item.latencyMs, runs: item.runs }, baseline.score!, rules, criteria, reliable);
+    item.regressed = criteria || item.status !== "measured" ? [] : regressions(item.runs, reliable);
+    item.qualified = item.shortfall === null;
+  };
+
+  // Try this model: each option in turn, once on every item, until one is good enough and cheaper, and the caller confirms it.
+  if (input.trying) {
+    const { order, max, confirm } = input.trying;
+    let ran = 0, confirmed: Evaluated<T> | null = null;
+    for (const option of order) {
+      if (ran >= max) break;
+      if (tried.has(option.key)) continue;
+      await full(option, "search", false, 1);
+      const tracked = tried.get(option.key)!;
+      if (tracked.status === "unavailable") continue;
+      ran++;
+      restrip(); judged(tracked);
+      // Against the criteria a model that meets them may cost more, as the search allows.
+      if (!tracked.qualified || (!criteria && !cheaperThanBaseline(tracked))) continue;
+      const answer = await confirm(tracked);
+      if (answer === true) { confirmed = tracked; break; }
+      Object.assign(tracked, { qualified: false, shortfall: "graded", reason: typeof answer === "string" ? answer : null });
+    }
+    restrip();
+    const candidates = [...tried.values()];
+    for (const item of candidates) if (item.shortfall !== "graded") judged(item);
+    // Only the model a person confirmed is suggested: another that qualifies, such as one that saves too little, is listed but not picked.
+    const top = confirmed?.qualified ? [confirmed] : [];
+    const nearMisses = candidates.filter(item => item.shortfall === "score" && item.score !== null && (baseline.score! - item.score) * live(items).length <= 1 + 1e-9);
+    return result(top.length ? "ranked" : "no_qualified", { candidates, top, cheaper: top.filter(cheaperThanBaseline), nearMisses });
+  }
+
+  // 3. The search and the finalists.
+  const search = await binarySearch(input.ladder, (option, stage) => screen(option, stage), FINALISTS);
+  on.searched?.(search);
+  // With no model passing the search, only unplaced options and the provisional pick are left to try.
+  for (const finalist of search.finalists) await full(finalist, tried.get(finalist.key)?.stage ?? "search");
+
   restrip();
   const qualifies = (item: Evaluated<T>) => shortfall({ measured: item.status === "measured", score: item.score, latencyMs: item.latencyMs, runs: item.runs }, baseline.score!, rules, criteria, reliable) === null;
-  const cheaperThanBaseline = (item: Evaluated<T>) => item.costPerItemUsd !== null && (baseline.costPerItemUsd === null || item.costPerItemUsd <= baseline.costPerItemUsd * (1 - MIN_SAVING));
   const finals = search.finalists.map(option => tried.get(option.key)!).filter(item => item.status === "measured");
   const leader = [...finals].sort((a, b) => b.score! - a.score! || (a.costPerItemUsd ?? Infinity) - (b.costPerItemUsd ?? Infinity) || strength(a.option) - strength(b.option))[0]?.option ?? null;
 
@@ -476,11 +519,7 @@ export async function evaluateTask<T extends Rung>(input: EvaluateInput<T>): Pro
   const rank = () => {
     restrip();
     const candidates = [...tried.values()];
-    for (const item of candidates) {
-      item.shortfall = shortfall({ measured: item.status === "measured", score: item.score, latencyMs: item.latencyMs, runs: item.runs }, baseline.score!, rules, criteria, reliable);
-      item.regressed = criteria || item.status !== "measured" ? [] : regressions(item.runs, reliable);
-      item.qualified = item.shortfall === null;
-    }
+    for (const item of candidates) judged(item);
     const top = rankTop(candidates.filter(item => item.qualified), item => strength(item.option));
     return { candidates, top, cheaper: top.filter(cheaperThanBaseline) };
   };
