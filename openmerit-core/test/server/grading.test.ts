@@ -328,6 +328,8 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
     const done = await untilDone(agent, jobId, undefined, questions => spotChecked.push(questions));
     assert.equal(done.data.status, "done", done.text);
     const report = (await agent.api<{ grading: { rounds: number; accepted: boolean; bar: string; summary: string | null }; evalVersion: number }>(`/api/runs/${jobId}`)).body;
+    // The coding agent is told the result's confidence, to pass on with the verdict.
+    assert.match(done.text, /Confidence: (High|Medium|Low)\. .*Tell the user this confidence and its reasons with the verdict\./);
     // Two trial rounds, then the spot-check of the pick, which counts toward the 3 rounds.
     assert.deepEqual([report.grading.rounds, report.grading.accepted, report.grading.bar, report.evalVersion], [3, true, "criteria", 1]);
     assert.match(report.grading.summary ?? "", /^Your current model meets your checks(, though it fails \d+ of its \d+ case runs)?[;,]/);

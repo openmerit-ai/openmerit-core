@@ -49,7 +49,7 @@ export const TOOLS = [
   },
   {
     name: "openmerit_result", title: "OpenMerit: job result",
-    description: "A job's state: running with progress, questions for the user, or the measured result with the code edit and a report link. Show every question to the user, with its detail, and send their answers with openmerit_answer. Never answer for the user.",
+    description: "A job's state: running with progress, questions for the user, or the measured result with the code edit, a report link and the result's confidence: tell the user its level and reasons with the verdict. Show every question to the user, with its detail, and send their answers with openmerit_answer. Never answer for the user.",
     inputSchema: { type: "object", required: ["job_id"], additionalProperties: false, properties: { job_id: string } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

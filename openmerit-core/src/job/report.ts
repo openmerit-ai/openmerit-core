@@ -1,6 +1,6 @@
 // A job's result and its report: scores and picks, never raw model outputs. The same result goes to
 // the coding agent through openmerit_result, to /api/runs/:id as JSON, and to /api/r/:id.md as Markdown.
-import type { CatalogueModel, ResolvedGuardrails } from "../engine/index.ts";
+import type { CatalogueModel, GraderKind, ResolvedGuardrails } from "../engine/index.ts";
 import { agentBundle } from "../connectors/agent-bundle.ts";
 import { OPENROUTER, type Option, type Provisional } from "./pool.ts";
 import type { TaskBundle } from "../ranking/index.ts";
@@ -84,6 +84,58 @@ export interface JobResult {
   grading?: { rounds: number; accepted: boolean; bar: "current" | "criteria"; failedChecks: string[]; summary: string | null; barSet?: { round: number; cases: string[] } | null };
   /** The question that asks a person to approve the switch, as the CLI asks it; null with no pick. Absent from older reports. */
   approval?: { id: string; kind: "confirm"; default: false; prompt: string; detail: string } | null;
+  /** How far the verdict can be trusted (`confidenceOf`); null without a verdict, such as a stopped run. Absent from older reports. */
+  confidence?: Confidence | null;
+}
+
+/** How far a verdict can be trusted: `reasons` are what limits it, worst first; `next` is the step that would raise it most. */
+export interface Confidence { level: "high" | "medium" | "low"; reasons: string[]; next: string | null }
+
+/** Distinct cases below which one case can decide a verdict. */
+export const ENOUGH_CASES = 20;
+
+/**
+ * The verdict's confidence, from what it rests on: real or written cases, how many, whether a person checked the
+ * grader, and, against the criteria, cases the current model failed that no person graded wrong. Each limit is one
+ * reason; one makes it medium, two or more, or any unconfirmed failure, low. Mostly written cases count as one limit.
+ */
+export function confidenceOf(input: {
+  status: JobResult["status"];
+  /** Distinct cases measured, and how many of them are real (examples, recorded traces, the customer's eval items). */
+  cases: number; realCases: number; repeats: number;
+  grader: GraderKind | null;
+  /** A person accepted the eval by grading its answers, in this run or an earlier one. */
+  checkedByPerson: boolean;
+  /** Cases the current model failed that no person graded wrong, measured against the criteria. */
+  unconfirmedFailures: readonly string[];
+}): Confidence | null {
+  if (input.status !== "picked" && input.status !== "keep_current") return null;
+  const limits: { reason: string; next: string }[] = [];
+  if (input.unconfirmedFailures.length) {
+    const count = input.unconfirmedFailures.length;
+    limits.push({ reason: `The current model failed ${count === 1 ? "a case" : `${count} cases`} no person graded as wrong (${input.unconfirmedFailures.join(", ")}), so ${count === 1 ? "its" : "their"} expected answers or the checks may be wrong.`, next: "read why those cases failed and fix the eval if they are wrong" });
+  }
+  const realNext = "send real inputs with known answers as examples, such as from your tests or production logs, or use your own eval";
+  if (!input.realCases) limits.push({ reason: "Every case was written by OpenMerit; none comes from your code, tests or production.", next: realNext });
+  else if (input.realCases * 2 < input.cases) limits.push({ reason: `Only ${input.realCases} of the ${input.cases} cases are real; OpenMerit wrote the rest.`, next: realNext });
+  if (input.cases < ENOUGH_CASES) limits.push({ reason: `It rests on ${input.cases} distinct case${input.cases === 1 ? "" : "s"}${input.repeats > 1 ? `, each run ${input.repeats} times` : ""}, so one case can change the verdict.`, next: `add examples until the eval has at least ${ENOUGH_CASES} cases` });
+  if (!input.checkedByPerson && (input.grader === "judge" || input.grader === "written_answer")) {
+    limits.push(input.grader === "judge"
+      ? { reason: "A model judged the answers against criteria inferred from your code, and no person has checked its grades.", next: "grade a run's answers so a person checks the judge" }
+      : { reason: "OpenMerit wrote the expected answers, and no person has checked them.", next: "confirm the written cases' answers when the run asks" });
+  }
+  const level = input.unconfirmedFailures.length || limits.length >= 2 ? "low" : limits.length ? "medium" : "high";
+  return { level, reasons: limits.map(limit => limit.reason), next: limits[0] ? `To raise it, ${limits[0].next}.` : null };
+}
+
+/** Why a confidence with no limits is high. */
+export const CONFIDENT = "It rests on real cases, graded by your own eval, expected answers or a judge a person checked.";
+
+/** The confidence in one sentence, for the report and the coding agent; null without one. */
+export function confidenceLine(confidence: Confidence | null | undefined): string | null {
+  if (!confidence) return null;
+  const level = { high: "High", medium: "Medium", low: "Low" }[confidence.level];
+  return confidence.reasons.length ? `Confidence: ${level}. ${confidence.reasons.join(" ")}${confidence.next ? ` ${confidence.next}` : ""}` : `Confidence: ${level}. ${CONFIDENT}`;
 }
 
 /** The change that applies the pick: the agent bundle connector's Change port, openmerit/engine's `proposeEdit` on the bundle's code refs, which the CLI's Configure step uses too. */
@@ -124,7 +176,12 @@ export function reasonFor(result: JobResult, current: string | null): string {
   const pick = result.pick;
   if (pick) return `Switch from ${named} to \`${pick.model}\` on ${pick.endpoint}: it passed ${rate(pick.passes, pick.total)} of the cases at ${usd(pick.costPerCallUsd)} a call${pick.savingPerCallUsd !== null ? pick.savingPerCallUsd < 0 ? `, ${usd(-pick.savingPerCallUsd)} more than now` : `, ${usd(pick.savingPerCallUsd)} less than now` : ""}.${paybackLine(result) ? ` ${paybackLine(result)}` : ""}${result.grading?.summary ? ` ${result.grading.summary}` : ""}`;
   if (result.status === "keep_current") {
-    if (result.grading?.bar === "criteria" && result.grading.summary) return `Keep ${named}: ${result.grading.summary}`;
+    if (result.grading?.bar === "criteria" && result.grading.summary) {
+      // A current model that misses the checks too is no endorsement: nothing met them, so there is nothing to switch to.
+      return result.grading.failedChecks.length
+        ? `No model OpenMerit tried meets your checks, ${named} included, so there is nothing to switch to: ${result.grading.summary}`
+        : `Keep ${named}: ${result.grading.summary}`;
+    }
     const best = result.top[0];
     const baseline = result.baseline;
     return best && baseline
@@ -152,6 +209,8 @@ export function renderMarkdown(input: { jobId: string; bundle: TaskBundle; resul
     "## Result", "",
   ];
   lines.push(reasonFor(result, bundle.current.model));
+  const confidence = confidenceLine(result.confidence);
+  if (confidence) lines.push("", confidence);
   if (result.edit.edits.length) lines.push("", "Edits:", ...result.edit.edits.map(edit => `- \`${edit.file}:${edit.line}\`: \`${edit.before}\` → \`${edit.after}\``));
   if (result.edit.instructions) lines.push("", result.edit.instructions);
   if (result.failedCases?.length) lines.push("", `## Cases \`${bundle.current.model}\` failed`, "", ...result.failedCases.map(item => `- \`${item.caseId}\` (${item.kind}): ${item.reason}`));
