@@ -19,7 +19,26 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      # CODEOWNERS cannot own a deleted file, so a pull request that deletes a test file (or renames it
+      # to a non-test name) fails here until @psbots labels it allow-test-deletion. Labels are read
+      # live rather than from the event, so `gh run rerun --failed` after labelling passes.
+      - if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          deleted=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[] | select(.status == "removed" and (.filename | endswith(".test.ts")) or .status == "renamed" and (.previous_filename // "" | endswith(".test.ts")) and (.filename | endswith(".test.ts") | not)) | .previous_filename // .filename')
+          [[ -z $deleted ]] && exit 0
+          labeller=$(gh api --paginate "repos/$GH_REPO/issues/$PR/events" --jq '.[] | select(.event == "labeled" or .event == "unlabeled") | select(.label.name == "allow-test-deletion") | "\(.event) \(.actor.login)"' | tail -n 1)
+          if [[ $labeller == "labeled psbots" ]]; then echo "Test deletion allowed by psbots: $deleted"; exit 0; fi
+          echo "::error::This pull request deletes test files. @psbots must label it allow-test-deletion, then rerun this job:"
+          echo "$deleted"
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
