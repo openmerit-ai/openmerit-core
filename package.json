@@ -23,7 +23,7 @@
     "build:app": "node scripts/build-app.ts",
     "build:site": "node scripts/build-site.ts",
     "build:scout": "node scripts/build-scout.mjs",
-    "check:docs": "npm run build:site && node --test scripts/docs.test.ts",
+    "check:docs": "npm run build:site && node --test scripts/*.test.ts",
     "memo": "node demo/memo/preview.ts",
     "app": "node app/dev/server.ts",
     "check:demo": "npm ci --ignore-scripts --prefix demo && npm run build:site && tsc -p tsconfig.site.json && node --test demo/test/*.test.mjs demo/test/*.test.ts app/test/*.test.ts",
