@@ -1,6 +1,7 @@
 # Paths where a mistake costs the most. merge-when-green.yml does not merge a pull request that
 # changes one of these, or that deletes a test file; a person reads it and merges it on GitHub.
 # AGENTS.md (High-risk changes) explains the process. One bash glob per line; `*` also matches `/`.
+# .github/CODEOWNERS repeats these paths so that GitHub requires @psbots's approval; change both.
 
 # The rules and gates themselves: CI, this list, agent guidance, and the TypeScript checks.
 .github/*
