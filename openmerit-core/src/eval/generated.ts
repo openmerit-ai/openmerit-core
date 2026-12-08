@@ -1,5 +1,5 @@
 // The cases OpenMerit writes for a task from its spec, on the harness: the case writer's reply shape and
-// its mocked tool results. The grading loop (loop.ts) writes an eval again with it from a person's notes.
+// its mocked tool results.
 import type { Harness } from "../harness/harness.ts";
 import type { Complete } from "../ranking/cases.ts";
 import type { Case, TaskBundle } from "../ranking/types.ts";

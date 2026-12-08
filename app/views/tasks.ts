@@ -142,7 +142,7 @@ function evalTab(detail: TaskDetail, view: EvalView, editable: boolean): Html {
 }
 
 function runsTab(detail: TaskDetail, waiting: JobView | null): Html {
-  if (!detail.jobs.length) return html`<section>${empty("Not measured yet", "Measuring writes the task's test cases, runs them on the model in use now and a cheaper one, and asks you to grade the answers; it searches cheaper models only once your grades accept the eval. After that OpenMerit watches it.", html`<p><button class="btn primary" type="button" data-action="run">Measure</button></p>`)}</section>`;
+  if (!detail.jobs.length) return html`<section>${empty("Not measured yet", "Measuring writes the task's test cases, runs them on the model in use now and up to 3 cheaper ones in turn, and asks you to compare their answers side by side to suggest one to try. Your grades accept the eval; after that OpenMerit watches it.", html`<p><button class="btn primary" type="button" data-action="run">Measure</button></p>`)}</section>`;
   const versions = new Set(detail.jobs.map((run) => run.evalVersion).filter((value) => value !== null && value !== undefined));
   return html`<section aria-labelledby="runs">
       <h2 id="runs">Runs</h2>
@@ -191,7 +191,7 @@ function found(draft: EvalDraft, me: { role: string }): Html {
         <p class="sub">${draft.cases.length ? `${plural(draft.cases.length, "example")} found in the repository` : "No examples in the repository: the first run writes every case"}</p>
       </div>
     </section>
-    <p class="note">To measure it, OpenMerit writes test cases from this, runs them on ${model(draft.bundle.current.model)} and a cheaper model, and asks you to grade the answers. It searches only once your grades accept the eval. The run counts as one evaluation on your plan.</p>
+    <p class="note">To measure it, OpenMerit writes test cases from this, runs them on ${model(draft.bundle.current.model)} and up to 3 cheaper models in turn, and asks you to compare their answers side by side to suggest one to try. Your grades accept the eval. The run counts as one evaluation on your plan.</p>
     ${me.role === "admin" ? html`<p class="task-actions"><button class="btn primary" type="button" data-action="measure">Measure</button><button class="btn" type="button" data-action="ignore">Ignore</button></p>` : html`<p class="note">Only an admin can measure or ignore it.</p>`}`;
 }
 

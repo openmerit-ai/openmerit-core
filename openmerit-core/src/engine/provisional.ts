@@ -5,6 +5,20 @@ export interface Provisional { model: string; endpoint: string; reason: string; 
 
 interface Placed { model: string; endpoint: string; eci: number | null; price: number | null }
 
+/** How many cheaper models a task's first run tries before it keeps the current model (`evaluateTask`'s `trying`). */
+export const TRY_MODELS = 3;
+
+/**
+ * The order a task's first run tries cheaper models in: those the catalogue rates at least as capable as the
+ * current model (`currentEci`), cheapest first, the provisional pick among them first; then the rest, most
+ * capable first, since a near-equal model is the likeliest to match. Without the current model's ECI, all by capability.
+ */
+export function tryOrder<T extends { eci: number | null; price: number | null }>(options: readonly T[], currentEci: number | null): T[] {
+  const capable = currentEci === null ? [] : options.filter(item => item.eci !== null && item.eci >= currentEci && item.price !== null).sort((a, b) => a.price! - b.price! || b.eci! - a.eci!);
+  const rest = options.filter(item => !capable.includes(item)).sort((a, b) => (b.eci ?? -Infinity) - (a.eci ?? -Infinity));
+  return [...capable, ...rest];
+}
+
 /**
  * The cheapest ladder option the catalogue rates at least as capable as the current model; else the
  * current model. `costPerCall` estimates one call of the task on a model, null when its price is unknown.

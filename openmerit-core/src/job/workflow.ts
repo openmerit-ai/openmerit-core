@@ -1,6 +1,6 @@
 // The task job: one task's measurement as a Rivet workflow, the same in every host.
 //
-//   Source ▶ Cases (label check: wait for answers) ▶ Eval ▶ Models ▶ Trial ⇄ grading loop ▶ Ranking ▶ Agent eval ▶ Action
+//   Source ▶ Cases (label check: wait for answers) ▶ Eval ▶ Models ▶ Ranking, or Try this model ⇄ pair grading ▶ Agent eval ▶ Action
 //
 // Every step is recorded, so a crash or a deploy resumes at the first unfinished step, and a job that
 // waits on a question sleeps on its queue until the answers arrive. Each measure call is its own step.
@@ -19,14 +19,13 @@
 import { createHash } from "node:crypto";
 import { Loop } from "@rivet-dev/workflows";
 import { applyLabelCheck, BudgetRefused, callCost, caseKind, checksBasedOn, completeWith, createClient, createMeasure, flow, graderFor, needsJudge, invalidCases, labelCheck, LABEL_CHECK_QUESTION, writeCases, WRITTEN_CASES, type Case, type Complete, type EndpointConfig, type MeasureResult, type TaskBundle } from "../ranking/index.ts";
-import { approvalQuestion, basedOn, baselineResult, byKind, CandidateUnavailable, trialOption, catalogueIndex, CHALLENGERS, checkAgent, DEFAULT_REPEATS, EndChallengers, evaluateTask, stableSample, ungradableNotice, FINALISTS, floorNote, mergeEvidence, modelResult, newProgress, redact, SAMPLE_SIZE, score, SMALL_EVAL, strongest, taskResult, type AgentRun, type Catalogue, type CatalogueModel, type Funding, type Ledger, type ModelResult, type ReserveResult, type ResolvedGuardrails, type Settlement, settledUsd } from "../engine/index.ts";
+import { approvalQuestion, basedOn, baselineResult, byKind, CandidateUnavailable, catalogueIndex, CHALLENGERS, checkAgent, DEFAULT_REPEATS, EndChallengers, evaluateTask, stableSample, ungradableNotice, FINALISTS, floorNote, mergeEvidence, modelResult, newProgress, redact, SAMPLE_SIZE, score, SMALL_EVAL, strongest, taskResult, tryOrder, TRY_MODELS, type AgentRun, type Evaluated, type Catalogue, type CatalogueModel, type Funding, type Ledger, type ModelResult, type ReserveResult, type ResolvedGuardrails, type Settlement, settledUsd } from "../engine/index.ts";
 import { agentBundle, caseEvidence } from "../connectors/agent-bundle.ts";
 import { evalEvidence } from "../connectors/eval-command.ts";
 import { EvalProxy, retryable } from "../eval/proxy.ts";
 import { runEval } from "../eval/runner.ts";
-import type { GeneratedEval } from "../eval/generated.ts";
 import type { Harness } from "../harness/harness.ts";
-import { advanceLoop, answerKey, completeHarness, disagrees, recheckQuestions, type GradeQuestion, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type GradeCard, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
+import { agreementOf, beforeAndAfter, PAIRS, criteriaOf, disagrees, gradesOf, pairQuestions, pickPairs, readPairGrade, type Agreement, type CaseAnswer, type Pair, type PairCard, type PairChoice, type Sample, type SampleGrade, sampleOf } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
 import { confidenceOf, paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
 
@@ -45,10 +44,6 @@ export type EvalSpec = Pick<TaskBundle, "description" | "input" | "steps" | "cri
 export type EvalSource = "openmerit" | "chatgpt" | "harness" | "examples" | "app" | "grading";
 /** What a model must meet: the current model's score, or the eval's checks once a person marked the current model's own answers wrong. */
 export type EvalBar = "current" | "criteria";
-/** Answers a person graded that a rewrite of the eval is checked against, at most; and the tries it gets to agree with them all. */
-const MAX_CONSTRAINTS = 24, REVISE_TRIES = 2;
-/** Answers of the pick a person who just accepted the eval checks before it is recommended. */
-const SPOT_CHECK = 4;
 /**
  * An answer a person graded, kept with the task across rounds, runs and eval versions: its case (caseKey, by its input, and the
  * case's ID when it was graded), the model and its role then, what it answered, the verdict and note, and who graded it.
@@ -81,12 +76,8 @@ export interface Question {
   options?: { value: string; label: string; detail?: string }[];
   default?: Answer;
   hint?: string;
-  /** A grade question's card: the task, what the model saw and did, its answer and the checks (openmerit/eval's `GradeCard`). */
-  card?: GradeCard;
-  /** On a grade question about the current model's answer: what a Wrong grade changes, to say once the person picked it. */
-  ifWrong?: string;
-  /** On a recheck: the person's blind grade and the eval's verdict and reason. */
-  recheck?: { youSaid: string; evalSays: string };
+  /** A grade question's card: the task, the input and the checks once, then two answers to grade with one click (openmerit/eval's `PairCard`). */
+  card?: PairCard;
 }
 
 /** A tool result's text, as a Pi transcript holds it. */
@@ -117,7 +108,7 @@ export type JobStatus = "queued" | "running" | "needs_input" | "done" | "failed"
 export interface JobState {
   input: JobInput;
   status: JobStatus;
-  /** `grading`: a person grades the round's sampled answers (the grading loop). */
+  /** `grading`: a person compares pairs of answers (Try this model). */
   phase: "source" | "cases" | "label_check" | "models" | "ranking" | "grading" | "agent_eval" | "action" | "done";
   questions: Question[];
   notices: string[];
@@ -180,6 +171,8 @@ export interface JobContext<S> extends JobLoopContext<S> {
   readonly key: readonly string[];
   loop<T, R>(config: { name: string; state: T; run: (loop: JobLoopContext<S>, state: T) => Promise<LoopResult<T, R>> }): Promise<R>;
   getVersion(name: string, latest: number): Promise<number>;
+  /** Marks a step an older version of the job recorded, and this one no longer takes, as visited, so its replay does not diverge. */
+  removed(name: string, originalType: "step"): Promise<void>;
 }
 
 /** The account's side of a job: its guardrails, eval, endpoints, ledger and records. */
@@ -244,7 +237,7 @@ export interface JobHost<S extends JobStepContext> {
   completed(s: S, status: "done" | "stopped" | "failed"): void;
 }
 
-/** A measure step's outcome. A full first run of a round also keeps its answers, redacted, for the grading loop's samples. */
+/** A measure step's outcome. A run Try this model keeps also has its answers, redacted, for the pairs and the before and after. */
 type Measured = ({ kind: "ok"; answers?: CaseAnswer[] } & MeasureResult) | { kind: "unavailable" | "refused" | "error"; reason: string };
 
 /**
@@ -352,38 +345,46 @@ export function plannedSteps(ranked: number, unplaced: number, repeats: number):
 }
 
 /** What a job will make, cost and take, roughly, before it spends: case runs, dollars (null when a price is unknown), the budget that caps them, and a range of minutes. */
-/**
- * `caseRuns`, `usd` and `minutes` are for one search, with a grading trial's run of a cheaper model when the job grades.
- * `rounds` is the most grading rounds the job may run: in a task's first run, each round that writes the eval again runs
- * the trial again, up to MAX_ROUNDS, before the one search.
- */
-export interface JobEstimate { caseRuns: number; usd: number | null; budgetUsd: number; minutes: { low: number; high: number }; rounds: number }
+/** `tries` is how many cheaper models a task's first run may try in turn (Try this model), each once on every case; 0 for a search. */
+export interface JobEstimate { caseRuns: number; usd: number | null; budgetUsd: number; minutes: { low: number; high: number }; tries: number }
 
 /**
- * A job's estimate from its pool before anything runs, as the search's planned steps: the current model's
- * runs and the finalists' and challengers' on every case, screens on up to SMALL_EVAL cases, and a judge call per case run when the output needs one. A case run costs callCost on its
- * model; candidates are priced at the pool's median. A step takes a quarter of a minute to a minute.
+ * A job's estimate from its pool before anything runs: the current model's runs, then, as the search's planned steps,
+ * the finalists' and challengers' runs on every case and screens on up to SMALL_EVAL cases, or with `trying`, one run
+ * on every case of each model Try this model may try; and a judge call per case run when the output needs one. A
+ * case run costs callCost on its model; search candidates are priced at the pool's median. A step takes a quarter of a
+ * minute to a minute.
  */
-export function estimateJob(pool: Pool, bundle: TaskBundle, input: { repeats: number; budgetUsd: number; costPerCall: (model: string) => number | null; judge: string | null; grading: boolean }): JobEstimate {
+export function estimateJob(pool: Pool, bundle: TaskBundle, input: { repeats: number; budgetUsd: number; costPerCall: (model: string) => number | null; judge: string | null; trying: boolean }): JobEstimate {
   const cases = (bundle.examples ?? []).filter(example => example.expected !== undefined).length + WRITTEN_CASES;
   const ranked = pool.ranked.length, unplaced = pool.unplaced.length;
-  const searchScreens = Math.min(Math.ceil(Math.log2(ranked + 1)) + FINALISTS + 1, ranked);
-  const challengers = Math.min(CHALLENGERS, ranked) + unplaced;
-  const fullRuns = (Math.min(FINALISTS, ranked) + challengers) * input.repeats;
-  const screenRuns = (searchScreens + challengers) * Math.min(cases, SMALL_EVAL);
-  const baselineRuns = input.repeats * cases, candidateRuns = screenRuns + (fullRuns + (input.grading ? 1 : 0)) * cases;
-  const prices = [...pool.ranked, ...pool.unplaced].map(option => input.costPerCall(option.endpointModel)).filter((value): value is number => value !== null).sort((a, b) => a - b);
-  const median = prices.length ? prices[Math.floor(prices.length / 2)]! : null;
+  const baselineRuns = input.repeats * cases;
   const baseline = pool.baseline ? input.costPerCall(pool.baseline.endpointModel) : null;
   const judge = input.judge === null ? 0 : input.costPerCall(input.judge);
-  const usd = baseline === null || median === null || judge === null ? null : baselineRuns * baseline + candidateRuns * median + (baselineRuns + candidateRuns) * judge;
-  const steps = plannedSteps(ranked, unplaced, input.repeats);
-  return { caseRuns: baselineRuns + candidateRuns, usd: usd === null ? null : Math.min(usd, input.budgetUsd), budgetUsd: input.budgetUsd, minutes: { low: Math.max(1, Math.round(steps / 4)), high: Math.max(1, steps) }, rounds: input.grading ? MAX_ROUNDS : 1 };
+  let candidateRuns: number, candidateUsd: number | null, steps: number;
+  const tries = input.trying ? tryOrder(pool.ranked, pool.baseline?.eci ?? null).slice(0, TRY_MODELS) : [];
+  if (input.trying) {
+    candidateRuns = tries.length * cases;
+    const prices = tries.map(option => input.costPerCall(option.endpointModel));
+    candidateUsd = prices.some(price => price === null) ? null : prices.reduce((sum: number, price) => sum + price! * cases, 0);
+    steps = input.repeats + tries.length;
+  } else {
+    const searchScreens = Math.min(Math.ceil(Math.log2(ranked + 1)) + FINALISTS + 1, ranked);
+    const challengers = Math.min(CHALLENGERS, ranked) + unplaced;
+    const fullRuns = (Math.min(FINALISTS, ranked) + challengers) * input.repeats;
+    candidateRuns = (searchScreens + challengers) * Math.min(cases, SMALL_EVAL) + fullRuns * cases;
+    const prices = [...pool.ranked, ...pool.unplaced].map(option => input.costPerCall(option.endpointModel)).filter((value): value is number => value !== null).sort((a, b) => a - b);
+    const median = prices.length ? prices[Math.floor(prices.length / 2)]! : null;
+    candidateUsd = median === null ? null : candidateRuns * median;
+    steps = plannedSteps(ranked, unplaced, input.repeats);
+  }
+  const usd = baseline === null || candidateUsd === null || judge === null ? null : baselineRuns * baseline + candidateUsd + (baselineRuns + candidateRuns) * judge;
+  return { caseRuns: baselineRuns + candidateRuns, usd: usd === null ? null : Math.min(usd, input.budgetUsd), budgetUsd: input.budgetUsd, minutes: { low: Math.max(1, Math.round(steps / 4)), high: Math.max(1, steps) }, tries: tries.length };
 }
 
 /** The estimate in one sentence, for the coding agent and the person it asks. */
 export const estimateLine = (estimate: JobEstimate) =>
-  `Measuring makes about ${estimate.caseRuns.toLocaleString("en-US")} case runs, ${estimate.usd === null ? "at a cost OpenMerit cannot estimate" : `about $${estimate.usd < 0.1 ? estimate.usd.toFixed(3) : estimate.usd.toFixed(2)}`}, never more than the $${estimate.budgetUsd.toFixed(2)} budget per job, and takes about ${estimate.minutes.low === estimate.minutes.high ? estimate.minutes.low : `${estimate.minutes.low} to ${estimate.minutes.high}`} minutes.${estimate.rounds > 1 ? ` Before it searches, you grade answers of the current model and a cheaper one: when your grades make OpenMerit write the eval again, it runs that trial again, up to ${estimate.rounds} rounds, within the same budget.` : ""}`;
+  `Measuring makes about ${estimate.caseRuns.toLocaleString("en-US")} case runs, ${estimate.usd === null ? "at a cost OpenMerit cannot estimate" : `about $${estimate.usd < 0.1 ? estimate.usd.toFixed(3) : estimate.usd.toFixed(2)}`}, never more than the $${estimate.budgetUsd.toFixed(2)} budget per job, and takes about ${estimate.minutes.low === estimate.minutes.high ? estimate.minutes.low : `${estimate.minutes.low} to ${estimate.minutes.high}`} minutes.${estimate.tries ? ` It tries up to ${estimate.tries} cheaper model${estimate.tries === 1 ? "" : "s"} in turn, and asks you to compare ${PAIRS} pairs of answers from each one that matches your current model.` : ""}`;
 
 /** The result's pick: its figures, the saving per call against the current model, and the calls that repay `runUsd`. */
 function pickOf(chosen: MeasuredModel, baseline: MeasuredModel, runUsd: number): NonNullable<JobResult["pick"]> {
@@ -452,10 +453,10 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         const { accountId, taskId } = s.state.input;
           const task = host.task(s, accountId, taskId);
         // A task whose prompt, tools or output changed since its eval was accepted reopened it: a run a person started
-        // grades the draft with them, as a first run grades a new eval, and accepting it makes the next version.
+        // tries cheaper models on the draft with their grades, as a first run does, and their grades accept it as the next version.
         const draft = s.state.input.kind === "run" ? await host.account(s, accountId).changedDraftFor(taskId) : null;
         if (draft) {
-          s.state.notices.push(`The task changed since eval version ${draft.version} was accepted, so this run grades its draft with you before it searches. Accepting it makes version ${draft.version + 1}.`);
+          s.state.notices.push(`The task changed since eval version ${draft.version} was accepted, so this run asks you to grade answers on its draft, as a first run does. Your grades accept it as version ${draft.version + 1}.`);
           return { cases: draft.cases, version: null, spec: draft.spec, source: "app" as EvalSource, bar: draft.bar, reopens: draft.version };
         }
         const current = await host.account(s, accountId).evalFor(taskId);
@@ -520,14 +521,13 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
     });
     // A job recorded before evals had versions returned only the cases, and one recorded before the grading loop no bar.
     const written: { cases: Case[]; version: number | null; spec: EvalSpec | null; source: EvalSource; bar?: EvalBar; reopens?: number } = Array.isArray(step) ? { cases: step as Case[], version: null, spec: null, source: "openmerit" as EvalSource, bar: "current" as EvalBar } : step;
-    // The bundle and cases change when the grading loop writes the eval again.
-    let bundle: TaskBundle = written.spec ? { ...sent, ...written.spec } : sent;
+    const bundle: TaskBundle = written.spec ? { ...sent, ...written.spec } : sent;
     // Grading first: a task's first run, a person started, on cases OpenMerit wrote, skips the label check of the written
-    // cases. A person grades a trial's answers instead, before any search. Jobs past this point before it are as they began.
+    // cases. A person compares cheaper models' answers with the current model's instead (Try this model). Jobs past this point before it are as they began.
     const order = await ctx.getVersion("grade-first", 2);
     const gradeFirst = order === 2 && await ctx.step("grade-first-run", async s =>
       s.state.input.kind === "run" && written.version === null && written.cases.some(item => item.origin === "written" && item.expected !== undefined) && !!host.settings().config.openrouter.apiKey);
-    let cases = await ctx.loop({
+    const cases = await ctx.loop({
       name: "label-check", state: gradeFirst ? written.cases.map(item => (item.origin === "written" && item.approved === undefined ? { ...item, approved: true } : item)) : written.cases,
       run: async (loop, current) => {
         // An accepted eval was reviewed already: its unanswered cases are left out, not asked about.
@@ -562,25 +562,25 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         counts: { total: usable.length, fromExamples: usable.filter(item => item.origin === "example").length, written: usable.filter(item => item.origin !== "example").length },
       };
     };
-    let { invalid, usable, caseIds, kinds, counts } = casesOf(cases);
+    const { invalid, usable, caseIds, kinds, counts } = casesOf(cases);
 
-    // The grading loop (openmerit-core's eval/loop.ts), graded first: a trial runs the current model and one cheaper model,
-    // a person grades sampled answers, and that is the review that accepts the eval. Where they and the eval disagree,
-    // OpenMerit writes the eval again and runs the trial again; once they agree on every answer, the run accepts it as
-    // version 1 and only then searches the models on it. Jobs that had passed this point before the loop existed accept it
-    // here, as they began; a job that graded after its search (version 2) cannot resume in this order.
-    const gradingVersion = await ctx.getVersion("grading-loop", 3);
+    // Try this model (openmerit-core's eval/loop.ts): a task's first run that a person started, on cases OpenMerit wrote, tries
+    // up to TRY_MODELS cheaper models in turn instead of the search, and a person grades pairs of each one's answers and the
+    // current model's; their grades accept the eval as version 1. Jobs that had passed this point before grading existed
+    // accept it here, as they began. A job that graded after its search (version 2) or in the grading loop that rewrote the
+    // eval (version 3) cannot resume in this order.
+    const gradingVersion = await ctx.getVersion("grading-loop", 4);
     // Its recorded step says whether it was grading.
     const gradedAfterSearch = gradingVersion === 2 && await ctx.step("grading", async () => false);
-    // A later run a person started grades too when a kept grade disputes one of the accepted eval's written cases: it writes them again first (redo).
-    let grade = gradingVersion === 3 && gradeFirst && usable.some(item => item.origin === "written"), redo = false;
+    // A job that graded in the loop (version 3) takes this path only to stop, before any step it did not record.
+    const grade = gradingVersion >= 3 && gradeFirst && usable.some(item => item.origin === "written");
     /** Accepts a first run's eval as version 1, as the job measures it, and records the version the job ran on. */
     const acceptFirst = (name: string, source: EvalSource, bar: EvalBar, by: string | null) => ctx.step({
       name, timeout: 60_000,
       run: async s => {
         const account = host.account(s, s.state.input.accountId);
         const who = by ?? s.state.input.userId ?? null;
-        const version = redo && written.version !== null ? await account.acceptRewrittenEval({ taskId, from: written.version, spec: specOf(bundle), cases, by: who, bar }) : written.version ?? (written.reopens !== undefined
+        const version = written.version ?? (written.reopens !== undefined
           ? await account.acceptReopenedEval({ taskId, spec: specOf(bundle), cases, source, by: who, bar })
           : await account.acceptFirstEval({ taskId, bundle: sent, spec: specOf(bundle), cases, source, by: who, bar }));
         await account.setJobEval({ jobId, version });
@@ -625,13 +625,13 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         return { pool: built, priced, catalogueVersion: catalogue.version };
       },
     });
-    let models = await poolStep("models", acceptedBar === "criteria");
-    let pool = models.pool as Pool;
+    const models = await poolStep("models", acceptedBar === "criteria");
+    const pool = models.pool as Pool;
 
     // Old jobs that started measuring before the shared policy ran other measure steps: their recorded steps do not replay here.
     const policy = await ctx.getVersion("ranking-policy", 2);
     const repeats = Math.max(1, guardrails.effective.repeats ?? DEFAULT_REPEATS);
-    let progress = newProgress<Option>();
+    const progress = newProgress<Option>();
     const minPassRate = guardrails.effective.minPassRate ?? 0;
     const maxLatency = Math.min(guardrails.effective.latencyMs ?? Infinity, bundle.constraints?.maxLatencyMs ?? Infinity);
     const bar = Math.max(minPassRate, command?.threshold ?? 0);
@@ -720,14 +720,12 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       };
     };
     let counter = 0;
-    /** The share of case runs the current model passed in the grading trial, for the live view of the trial's cheaper model. */
-    let trialRate: number | null = null;
     /** How many measure steps the job takes in all, once the search knows its size. Set outside steps, from the step count, so a replay sets the same. */
     let plannedTotal: number | null = null;
     /**
      * One measure call as one workflow step: each repeat and each screen is its own step. Its ledger keys
      * start with the job and the step, so a replay reuses them; a retry after an error is a deliberate
-     * repeat, with its own keys. `keep` keeps the run's answers for the grading loop: the step's result
+     * repeat, with its own keys. `keep` keeps the run's answers for Try this model: the step's result
      * is recorded, so they are redacted and cut short here, as the samples are. `afford` is what measuring the option
      * in full would cost at list price: an option the job's budget left cannot pay for is skipped as untested, so a
      * dear model does not end the search for the cheaper ones.
@@ -736,8 +734,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       const name = `measure-${++counter}`;
       if (command) return ctx.step({ name, timeout: 0, maxRetries: INTERRUPTIONS, run: async s => { const result = await measureCommand(command, option, ids, `${jobId}/${name}`, host.account(s, s.state.input.accountId), s.abortSignal); if (result.kind === "ok" || result.kind === "unavailable") done(s); return result; } }) as Promise<Measured>;
       if (!ids) throw new Error("measuring without an eval command needs the cases");
-      // Against the current model's runs so far: the search's, else the grading trial's.
-      const against = option === pool.baseline ? null : progress.baseline.length ? score(progress.baseline).score : trialRate;
+      // Against the current model's runs so far.
+      const against = option === pool.baseline ? null : progress.baseline.length ? score(progress.baseline).score : null;
       return ctx.step({
         name, timeout: 0, maxRetries: INTERRUPTIONS,
         run: async s => {
@@ -768,11 +766,14 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             const transcript = ran?.transcript ?? [];
             const prompt = transcript.reduce((at, message, index) => (message.role === "user" ? index : at), -1), last = transcript.reduce((at, message, index) => (message.role === "assistant" ? index : at), -1);
             const returned = new Map(transcript.flatMap((message, index) => (index > prompt && index < last && message.role === "toolResult" && message.toolCallId ? [[message.toolCallId, toolText(message.content)] as const] : [])));
-            if (keep && item) answers.push(...pickSamples([{ model: option.model, role: "current", answers: [{
-              caseId: item.id, kind: caseKind(item), input: item.input, output: ran?.output ?? "",
-              toolCalls: (ran?.toolCalls ?? []).map(call => ({ name: call.name, arguments: call.arguments, ...(call.id && returned.has(call.id) ? { result: returned.get(call.id)! } : {}) })),
-              pass: result.pass, failedChecks: result.failedChecks ?? [], ...(result.reason ? { reason: result.reason } : {}),
-            }] }], 1).map(({ id: _id, role: _role, model: _model, ...answer }) => answer));
+            if (keep && item) {
+              const { id: _id, role: _role, model: _model, ...answer } = sampleOf({
+                caseId: item.id, kind: caseKind(item), input: item.input, output: ran?.output ?? "",
+                toolCalls: (ran?.toolCalls ?? []).map(call => ({ name: call.name, arguments: call.arguments, ...(call.id && returned.has(call.id) ? { result: returned.get(call.id)! } : {}) })),
+                pass: result.pass, failedChecks: result.failedChecks ?? [], ...(result.reason ? { reason: result.reason } : {}),
+              }, option.model, "current");
+              answers.push(answer);
+            }
           };
           const run = createMeasure({ bundle, cases: usable, client, grader, ledger: jobLedger(account, jobId), key: `${jobId}/${name}`, signal: s.abortSignal, onCase });
           for (let attempt = 1; ; attempt++) {
@@ -780,7 +781,9 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             try {
               const result = await run({ model: option.endpointModel, endpoint: option.endpoint }, ids!, { run: String(attempt - 1) });
               done(s);
-              return { kind: "ok" as const, ...result, ...(keep ? { answers: ids!.flatMap(id => answers.filter(answer => answer.caseId === id)) } : {}) };
+              // A case whose call failed has no answer to show, so it is in no pair: the engine measures it again without keeping it.
+              const unanswered = new Set(result.results.filter(item => item.failure === "error").map(item => item.caseId));
+              return { kind: "ok" as const, ...result, ...(keep ? { answers: ids!.filter(id => !unanswered.has(id)).flatMap(id => answers.filter(answer => answer.caseId === id)) } : {}) };
             } catch (error) {
               // An actor that is stopping aborts its calls: leave the step unrecorded so it runs again.
               if (s.abortSignal.aborted) throw error;
@@ -794,12 +797,12 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         },
       }) as Promise<Measured>;
     };
-    /** What measuring an option in full costs at list price, with the judge's calls: a screen of `screened` cases, then every case `repeats` times. Null when its price is unknown. */
-    const fullCost = (option: Option, screened: number): number | null => {
+    /** What measuring an option in full costs at list price, with the judge's calls: a screen of `screened` cases, then every case `runs` times. Null when its price is unknown. */
+    const fullCost = (option: Option, screened: number, runs = repeats): number | null => {
       const perCall = callCost(models.priced[option.endpointModel] ?? null, bundle);
       if (perCall === null) return null;
       const judge = needsJudge(bundle) ? callCost(models.priced[host.settings().config.models.judge] ?? null, bundle) ?? 0 : 0;
-      return (perCall + judge) * (screened + caseIds.length * repeats);
+      return (perCall + judge) * (screened + caseIds.length * runs);
     };
     const done = (s: { state: JobState }) => {
       s.state.progress.measured += 1;
@@ -815,6 +818,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
 
     try {
       if (gradedAfterSearch) throw new JobStop("failed", "failed", "The run was grading its eval when a deploy changed OpenMerit to grade the eval before searching, so it cannot resume. Nothing is charged for it; run the task again to start over.", { kind: "rerun" });
+      if (gradingVersion === 3 && grade) throw new JobStop("failed", "failed", "The run started before a deploy changed a task's first run to try cheaper models in turn, so it cannot resume. Run the task again.", { kind: "rerun" });
       if (policy === 1) throw new JobStop("failed", "failed", "The job started measuring before a deploy changed how OpenMerit measures, so it cannot resume. Nothing is charged for it; call openmerit_recommend again to rerun it.", { kind: "rerun" });
       if (!command && !usable.length) throw new JobStop("stopped", "no_cases", "No case has a known correct answer. Add examples with expected answers to the bundle, or answer the label check.",
         { kind: "ask_agent", prompt: `OpenMerit found no test case with a known correct answer for the task "${bundle.task}". Add examples with their expected answers to its task bundle, taken from the code's tests or fixtures, then call openmerit_recommend again.` });
@@ -823,108 +827,137 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       // A changed task's draft is accepted only by a person grading it.
       if (written.reopens !== undefined && !grade) throw new JobStop("stopped", null, `The task changed since eval version ${written.reopens} was accepted, and this run cannot grade its draft. Review and accept the draft in the app.`,
         { kind: "open", label: "Review eval", path: `/tasks/?task=${encodeURIComponent(taskId)}&tab=eval` });
-      /** A kept grade the eval disagrees with, as the judge grades its answer again: as a sample and its grade, for feedbackOf. */
-      type KeptDispute = { sample: Sample; grade: SampleGrade; kept: EvalGrade };
       const caseKeyOf = (caseId: string) => { const item = usable.find(each => each.id === caseId); return item ? caseKey(item.input) : null; };
-      const gradeKey = (key: string, model: string, answer: Pick<Sample, "output" | "toolCalls">) => JSON.stringify([key, model, answerKey(answer)]);
-      const sampleKey = (sample: Sample) => { const key = caseKeyOf(sample.caseId); return key ? gradeKey(key, sample.model, sample) : null; };
-      const isExample = (caseId: string) => usable.some(item => item.id === caseId && item.origin === "example");
-      /** The kept grades' answers, by case, model and answer, so nobody is asked about one twice. */
-      let knownKeys = new Set<string>();
-      /** Answers the person could not tell on in this run: not asked again in it, though a later run may ask. */
-      const unsureKeys = new Set<string>();
-      /** Kept grades the eval disagrees with on written cases, which count toward the round's disputes; and cases left out for every model. */
-      let keptDisputes: KeptDispute[] = [], excluded = new Set<string>();
-      /** Written cases the last revision wrote, whose answers are asked about first. */
-      let rewritten = new Set<string>();
-      /**
-       * The task's kept grades, graded again on the eval as it is now: the judge grades each answer of a case the eval still has, unless
-       * `answers`, this round's, holds the same answer, which keeps its grade. A disputed example cannot be written again, so it stays out.
-       */
-      const judgeKept = async (name: string, answers: readonly Sample[]) => {
+      /** How often the judge agrees with a person's grades: this run's in a first run, else the task's kept grades, graded again on the eval as it is. */
+      let agreement: Agreement | null = null;
+      /** The current model's answers on its first run, and each cheaper model's on its run, for the pairs and the before-and-after. */
+      let currentAnswers: CaseAnswer[] = [];
+      const finalAnswers = new Map<string, CaseAnswer[]>();
+      /** The pairs a person graded in this run, by the cheaper model's key, each with its answers' grades (none when they could not tell). */
+      const pairGrades = new Map<string, { pair: Pair; grades: { sample: Sample; grade: SampleGrade }[] }[]>();
+      let acceptedBy: string | null = null;
+
+      // A saved eval: the judge grades the answers a person graded in earlier runs again, on the eval as it is, and how
+      // often it agrees with them goes into the result's confidence. A disagreement is reported; the eval is not rewritten.
+      if (written.version !== null && !command) {
         const judged = await ctx.step({
-          name, timeout: 0, maxRetries: INTERRUPTIONS,
+          name: "regrade", timeout: 0, maxRetries: INTERRUPTIONS,
           run: async s => {
             const account = host.account(s, s.state.input.accountId);
             const byKey = new Map(usable.map(item => [caseKey(item.input), item]));
-            const same = new Map(answers.flatMap(answer => { const key = sampleKey(answer); return key ? [[key, answer] as const] : []; }));
             let grader: Awaited<ReturnType<typeof grading>>["grader"] | null = null;
-            const known: string[] = [], disputes: KeptDispute[] = [];
+            const out: { caseId: string; model: string; pass: boolean; verdict: SampleGrade["verdict"] }[] = [];
             for (const [index, kept] of (await account.taskGrades(taskId)).entries()) {
               const caseItem = byKey.get(kept.caseKey);
               if (!caseItem) continue;
-              const key = gradeKey(kept.caseKey, kept.model, kept);
-              known.push(key);
-              let verdict = same.get(key) as { pass: boolean; reason?: string } | undefined;
-              if (!verdict) {
-                try {
-                  grader ??= (await grading(account)).grader;
-                  verdict = await grader.grade({ bundle, caseItem, output: kept.output, toolCalls: kept.toolCalls.map((call, at) => ({ id: `call_${at}`, ...call })), ledger: jobLedger(account, jobId), key: `${jobId}/${name}/${index}`, signal: s.abortSignal });
-                } catch (error) { if (s.abortSignal.aborted) throw error; continue; }
-              }
-              if (verdict.pass === (kept.verdict === "good")) continue;
-              const sampleId = `kept:${caseItem.id}:${kept.model}:${index}`;
-              disputes.push({
-                sample: { id: sampleId, caseId: caseItem.id, kind: kinds[caseItem.id] ?? "case", model: kept.model, role: kept.role, input: show(caseItem.input), output: kept.output, toolCalls: kept.toolCalls, pass: verdict.pass, failedChecks: [], ...(verdict.reason ? { reason: redact(verdict.reason) } : {}) },
-                grade: { sampleId, verdict: kept.verdict, ...(kept.note ? { note: kept.note } : {}) }, kept,
-              });
+              try {
+                grader ??= (await grading(account)).grader;
+                const verdict = await grader.grade({ bundle, caseItem, output: kept.output, toolCalls: kept.toolCalls.map((call, at) => ({ id: `call_${at}`, ...call })), ledger: jobLedger(account, jobId), key: `${jobId}/regrade/${index}`, signal: s.abortSignal });
+                out.push({ caseId: caseItem.id, model: kept.model, pass: verdict.pass, verdict: kept.verdict });
+              } catch (error) { if (s.abortSignal.aborted) throw error; }
             }
-            return { known, disputes };
+            return out;
           },
         });
-        knownKeys = new Set(judged.known);
-        for (const dispute of judged.disputes) if (isExample(dispute.sample.caseId)) excluded.add(dispute.sample.caseId);
-        keptDisputes = judged.disputes.filter(dispute => !isExample(dispute.sample.caseId));
-        return judged.disputes;
-      };
-      /** Adds a round's grades to the task's: nobody is asked about these answers again. */
-      const keepGrades = (name: string, samples: readonly Sample[], grades: readonly SampleGrade[], by: string | null) => {
-        const kept = samples.flatMap((sample, index): EvalGrade[] => {
-          const key = caseKeyOf(sample.caseId), grade = grades[index]!;
-          return key ? [{ caseKey: key, caseId: sample.caseId, model: sample.model, role: sample.role, output: sample.output, toolCalls: sample.toolCalls.map(call => ({ name: call.name, arguments: call.arguments })), verdict: grade.verdict, ...(grade.note ? { note: grade.note } : {}), by }] : [];
-        });
-        for (const sample of samples) { const key = sampleKey(sample); if (key) knownKeys.add(key); }
-        return ctx.step(name, async s => host.account(s, s.state.input.accountId).addTaskGrades({ taskId, grades: kept }));
-      };
-      const described = (disputes: readonly KeptDispute[]) => disputes.map(dispute => `${dispute.sample.caseId} (${dispute.sample.model})`).join(", ");
-      // A saved eval: the judge grades the kept answers again first. A dispute on a written case is written again from the person's note when
-      // a person started the run, who then grades only the new answers; otherwise, and for an example, that case is left out for every model.
-      if (written.version !== null && !command) {
-        const version = written.version;
-        const disputes = await judgeKept("regrade", []);
-        if (disputes.length) {
-          const canGrade = gradingVersion === 3 && await ctx.step("regrade-run", async s => s.state.input.kind === "run" && !!host.settings().config.openrouter.apiKey);
-          if (canGrade && keptDisputes.length) { grade = true; redo = true; }
-          else for (const dispute of keptDisputes) excluded.add(dispute.sample.caseId);
-          const rewriting = redo ? keptDisputes : [];
-          await ctx.step("regrade-notice", async s => {
-            const out = disputes.filter(dispute => excluded.has(dispute.sample.caseId));
-            s.state.notices.push(`The eval grades ${disputes.length} of the answers you graded differently from you: ${described(disputes)}.`
-              + (rewriting.length ? ` This run writes ${rewriting.length === 1 ? "that case" : "those cases"} of eval version ${version} again from your notes, and asks you about the new answers before it searches.` : "")
-              + (out.length ? ` ${[...new Set(out.map(dispute => dispute.sample.caseId))].join(", ")} ${out.length === 1 ? "is" : "are"} left out of measurement for every model${out.some(dispute => !isExample(dispute.sample.caseId)) ? "; the next run you start writes the written ones again from your notes" : ""}${out.some(dispute => isExample(dispute.sample.caseId)) ? "; the coding agent's examples stay out until you revise the eval in the app" : ""}.` : ""));
+        // A later run recorded before Try this model kept another shape here, which reports no agreement, and may have
+        // recorded two steps after it that this version no longer takes.
+        if (!Array.isArray(judged) && gradingVersion === 3) { await ctx.removed("regrade-run", "step"); await ctx.removed("regrade-notice", "step"); }
+        if (Array.isArray(judged) && judged.length) {
+          agreement = agreementOf(judged.map(item => ({ sample: item, grade: item })));
+          const differ = judged.filter(item => disagrees(item, item));
+          if (differ.length) await ctx.step("regrade-notice", async s => {
+            s.state.notices.push(`The eval grades ${differ.length} of the ${judged.length} answers you graded differently from you: ${differ.map(item => `${item.caseId} (${item.model})`).join(", ")}. Read why, and revise the eval in the app if it is wrong.`);
           });
         }
       }
 
+      /** Adds a person's grades to the task's: later runs grade the same answers again to check the eval. */
+      const keepGrades = (name: string, graded: readonly { sample: Sample; grade: SampleGrade }[], by: string | null) => {
+        const kept = graded.flatMap(({ sample, grade }): EvalGrade[] => {
+          const key = caseKeyOf(sample.caseId);
+          return key ? [{ caseKey: key, caseId: sample.caseId, model: sample.model, role: sample.role, output: sample.output, toolCalls: sample.toolCalls.map(call => ({ name: call.name, arguments: call.arguments })), verdict: grade.verdict, ...(grade.note ? { note: grade.note } : {}), by }] : [];
+        });
+        return ctx.step(name, async s => host.account(s, s.state.input.accountId).addTaskGrades({ taskId, grades: kept }));
+      };
       /**
-       * The trial's runs, which the search reads instead of measuring again: the current model's, by repeat, and the
-       * trial model's, by option. A screen takes its cases from the trial model's full run, at its share of the cost.
+       * Asks a person to grade pairs, one click each, and returns each pair with its answers' grades, and who sent them.
+       * A pair they could not tell on counts for nothing; at least one must be graded.
        */
-      const trialRuns = new Map<string, Extract<Measured, { kind: "ok" }>>();
-      /** Each finalist's answers on its first full run in the search, for the spot-check of the pick. */
-      const finalAnswers = new Map<string, CaseAnswer[]>();
-      const fromTrial = (key: string, ids: readonly string[] | null): Measured | null => {
-        const run = trialRuns.get(key);
-        if (!run || !ids || !ids.every(id => run.results.some(item => item.caseId === id))) return null;
-        const wanted = new Set(ids), share = ids.length / Math.max(1, run.results.length);
-        return { ...run, results: run.results.filter(item => wanted.has(item.caseId)), costUsd: run.costUsd * share, graderCostUsd: run.graderCostUsd * share, costIsEstimate: run.costIsEstimate || share < 1, answers: [] };
+      const askPairs = async (attempt: number, pairs: readonly Pair[]) => {
+        const questions = pairQuestions(bundle, pairs, attempt);
+        const graded = await ctx.loop({
+          name: `grade-t${attempt}`, state: { grades: {} as Record<string, { choice: PairChoice; note?: string }>, by: null as string | null },
+          run: async (step, got) => {
+            const open = questions.filter(question => !got.grades[question.id]);
+            if (!open.length) return Loop.break(got);
+            await step.step("ask", async s => {
+              s.state.status = "needs_input"; s.state.phase = "grading"; s.state.questions = open; s.state.live = null; s.state.updatedAt = now();
+              await host.account(s, s.state.input.accountId).jobUpdate({ jobId, status: "needs_input" });
+            });
+            const message = await step.queue.next("answer", { names: ["answers"] });
+            const next = await step.step("apply", async s => {
+              const grades = { ...got.grades }, problems: string[] = [];
+              for (const question of open) {
+                const answer = message.body.answers[question.id];
+                if (answer === undefined) continue;
+                const read = readPairGrade(answer);
+                if (read) grades[question.id] = read;
+                else problems.push(`${question.id}: answer both, only_a, only_b, neither or unsure, with an optional note after a colon, such as "only_a: B missed the refund"`);
+              }
+              // Pairs nobody could judge cannot check a model: with every one unsure, ask again.
+              if (questions.every(question => grades[question.id]?.choice === "unsure")) {
+                for (const question of questions) delete grades[question.id];
+                problems.push("every case: grade at least one; OpenMerit cannot check a model on answers nobody could judge");
+              }
+              s.state.questions = []; s.state.status = "running"; s.state.phase = "ranking"; s.state.updatedAt = now();
+              s.state.notices = [...s.state.notices.filter(notice => !notice.startsWith("Answer not used: ")), ...problems.map(problem => `Answer not used: ${problem}`)];
+              await host.account(s, s.state.input.accountId).jobUpdate({ jobId, status: "running" });
+              return { grades, by: message.body.by ?? got.by };
+            });
+            return Loop.continue(next);
+          },
+        });
+        return { pairs: pairs.map((pair, index) => ({ pair, grades: gradesOf(pair, graded.grades[questions[index]!.id]!) })), by: graded.by };
+      };
+      let attempt = 0;
+      /** Cases already shown in a pair: the current model's answer to one would be the same word for word, and give its side away. */
+      const asked = new Set<string>();
+      /** Pairs of the current model's answers and another's, on cases not shown yet when any are left. */
+      const pairsFor = (other: { model: string; answers: readonly CaseAnswer[] }) => {
+        const seed = `${jobId}/${++attempt}`, fresh = pickPairs({ model: current.model, answers: currentAnswers }, other, seed, PAIRS, caseId => asked.has(caseId));
+        const pairs = fresh.length ? fresh : pickPairs({ model: current.model, answers: currentAnswers }, other, seed);
+        for (const pair of pairs) asked.add(pair.caseId);
+        return pairs;
+      };
+      /** Why models were passed over, told once grading ends: while pairs are open, a notice naming a case and both models gives the sides away. */
+      const worseNotes: string[] = [];
+      /**
+       * Try this model's check of a cheaper model that matched the current one: a person grades pairs of its answers and the
+       * current model's. It is turned down, with the reason, when they grade it wrong on a case where they graded the current model right.
+       */
+      const confirm = async (item: Evaluated<Option>): Promise<boolean | string> => {
+        // A model no person saw is never suggested, such as one whose first calls failed and kept no answers to show.
+        const answers = finalAnswers.get(item.option.key);
+        const pairs = answers?.length && currentAnswers.length ? pairsFor({ model: item.option.model, answers }) : [];
+        if (!pairs.length) return "its answers could not be shown to you to compare";
+        const graded = await askPairs(attempt, pairs);
+        pairGrades.set(item.option.key, graded.pairs);
+        acceptedBy = graded.by ?? acceptedBy;
+        await keepGrades(`graded-t${attempt}`, graded.pairs.flatMap(each => each.grades), graded.by);
+        const verdict = (grades: readonly { sample: Sample; grade: SampleGrade }[], role: Sample["role"]) => grades.find(each => each.sample.role === role)?.grade.verdict;
+        const worse = graded.pairs.filter(each => verdict(each.grades, "current") === "good" && verdict(each.grades, "candidate") === "bad").map(each => each.pair.caseId);
+        if (!worse.length) return true;
+        const cases = `${worse.length === 1 ? "case" : "cases"} ${worse.join(", ")}`;
+        worseNotes.push(`You graded ${item.option.model}'s answers worse than ${current.model}'s on ${cases}, so OpenMerit does not suggest it.`);
+        return `you graded its answers worse than the current model's on ${cases}`;
       };
 
       // 4. Ranking: openmerit/engine's evaluateTask, the policy the CLI runs too. Each of its measure calls is one step.
       // The agent was told the provisional pick: when no measured model beats the current one per call, it is measured before keeping the current model.
+      // A task's first run a person grades tries cheaper models in turn instead (Try this model), the provisional pick first when it is among them.
       let provisional = null as Option | null;
-      const rank = (round: number, bar: LoopState["bar"]) => {
-        provisional = (told && [...pool.ranked, ...pool.unplaced].find(item => item.model === told.model && item.endpoint === told.endpoint)) || null;
+      const rank = (bar: EvalBar) => {
+        provisional = (!grade && told && [...pool.ranked, ...pool.unplaced].find(item => item.model === told.model && item.endpoint === told.endpoint)) || null;
         return evaluateTask<Option>({
           ladder: pool.ranked, unplaced: pool.unplaced, strength: item => item.eci ?? -Infinity, items: command ? null : caseIds, repeats, provisional,
           // The customer's own eval decides with its own threshold: no floor.
@@ -932,13 +965,18 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           baselinePrice: current.price, progress,
           // Against the criteria, a model qualifies when it meets the eval's checks, whatever the current model scored.
           criteria: bar === "criteria" ? criteriaOf(bundle, guardrails.effective.criteriaPassRate) : null,
+          ...(grade ? { trying: { order: tryOrder(pool.ranked, current.eci ?? null), max: TRY_MODELS, confirm } } : {}),
           measure: async (option, items, call) => {
             const target = option ?? current;
             if (call.provisional && call.role === "screen") plannedTotal = counter + 1 + repeats;
             const ids = items ? [...items] : command ? null : [...caseIds];
-            const afford = option && ids && call.role === "screen" && call.repeat === 1 && (call.attempt ?? 1) === 1 ? fullCost(option, ids.length) : null;
-            const result = (call.attempt ?? 1) === 1 && (call.role === "baseline" || call.role === "screen" && call.repeat === 1) && fromTrial(option ? option.key : `current-${call.repeat}`, ids) || await measure(target, ids, grade && call.role === "final" && call.repeat === 1 && (call.attempt ?? 1) === 1, afford);
-            if (option && result.kind === "ok" && result.answers?.length && !finalAnswers.has(option.key)) finalAnswers.set(option.key, result.answers);
+            const first = call.repeat === 1 && (call.attempt ?? 1) === 1;
+            // A model the budget left cannot measure in full is skipped before it runs: on its screen, or on Try this model's one run.
+            const afford = option && ids && first && (call.role === "screen" || grade) ? fullCost(option, grade ? 0 : ids.length, grade ? 1 : repeats) : null;
+            // Try this model keeps the answers of the current model's first run and each cheaper model's run, for the pairs and the result.
+            const keep = grade && first && call.role !== "screen";
+            const result = await measure(target, ids, keep, afford);
+            if (keep && result.kind === "ok" && result.answers?.length) { if (option) finalAnswers.set(option.key, result.answers); else currentAnswers = result.answers; }
             if (result.kind === "unavailable") {
               if (!option) throw new JobStop("stopped", "baseline_failed", `${current.model} could not run: ${result.reason}`, { kind: "rerun" });
               throw new CandidateUnavailable(result.reason);
@@ -961,7 +999,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             return { items: Object.fromEntries(result.results.filter(item => item.failure !== "ungradable").map(item => [item.caseId, item.pass])), checks, errored, ungradable, costUsd: result.costUsd, costIsEstimate: result.costIsEstimate, latencyMs: result.latencyMs };
           },
           // The same cases for the same eval, placed by their content (stableSample), and recorded in a step, so a replay screens on the same cases.
-          sample: (reliable, count) => ctx.step(round === 1 ? "samples" : `samples-r${round}`, async () => {
+          sample: (reliable, count) => ctx.step("samples", async () => {
             const byId = new Map(usable.map(item => [item.id, item]));
             return stableSample(reliable, count, id => JSON.stringify([bundle.task, id, byId.get(id)?.input ?? null, byId.get(id)?.expected ?? null]));
           }),
@@ -972,290 +1010,36 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           },
         });
       };
-      /**
-       * The trial a person grades before the search: the current model on every case, `repeats` times (the search's
-       * baseline, which it reads back), and one cheaper model once: the search's first probe, the middle of the pool,
-       * moving down the weaker half while it fails no case the current model passed in every run (trialOption).
-       */
-      let trialSpec: string | null = null;
-      const trial = async () => {
-        // A round whose grades changed only some cases, not the criteria, keeps the other cases' runs: they were graded on the same eval.
-        const spec = JSON.stringify(specOf(bundle));
-        const prior = spec === trialSpec ? new Map(trialRuns) : new Map<string, Extract<Measured, { kind: "ok" }>>();
-        trialSpec = spec; trialRuns.clear();
-        const wanted = new Set(caseIds);
-        const runOf = async (option: Option, keep: boolean, key: string): Promise<Measured> => {
-          const before = prior.get(key);
-          const kept = before ? before.results.filter(item => wanted.has(item.caseId)) : [];
-          const keptAnswers = (before?.answers ?? []).filter(answer => wanted.has(answer.caseId));
-          const missing = caseIds.filter(id => !kept.some(item => item.caseId === id));
-          if (before && !missing.length) return { ...before, results: kept, answers: keptAnswers };
-          // The trial's cheaper model is a candidate too: one the budget left cannot measure in full is skipped before it runs.
-          const result = await measure(option, before ? missing : [...caseIds], keep, option === current || before ? null : fullCost(option, caseIds.length));
-          if (!before || result.kind !== "ok") return result;
-          const share = kept.length / Math.max(1, before.results.length);
-          return { ...result, results: [...kept, ...result.results], answers: [...keptAnswers, ...(result.answers ?? [])], costUsd: before.costUsd * share + result.costUsd, graderCostUsd: before.graderCostUsd * share + result.graderCostUsd, costIsEstimate: true };
-        };
-        const runs: Extract<Measured, { kind: "ok" }>[] = [];
-        const reliable = () => caseIds.filter(id => runs.every(run => run.results.some(item => item.caseId === id && item.pass)));
-        for (let repeat = 1; repeat <= repeats; repeat++) {
-          const result = await runOf(current, repeat === 1, `current-${repeat}`);
-          if (result.kind === "unavailable") throw new JobStop("stopped", "baseline_failed", `${current.model} could not run: ${result.reason}`, { kind: "rerun" });
-          if (result.kind !== "ok") throw stopFor(result, `the current model ${current.model}`);
-          runs.push(result); trialRuns.set(`current-${repeat}`, result);
-          // The search stops repeating here too, as too few cases are left to screen on.
-          if (reliable().length < SAMPLE_SIZE) break;
+      // Try this model runs the current model, then at most TRY_MODELS cheaper ones once each.
+      if (grade) plannedTotal = repeats + TRY_MODELS;
+      const evaluated = await rank(acceptedBar);
+      // Try this model's before and after: the current model's answers next to the suggestion's, or the last model tried when none is suggested.
+      const suggested = evaluated.top[0]?.option ?? null;
+      const comparedOption = suggested ?? [...evaluated.candidates].reverse().map(item => item.option).find(option => finalAnswers.has(option.key)) ?? null;
+      // A person checks every first run's eval: when no model was shown to them because none matched, they compare the last one tried.
+      if (grade && !pairGrades.size && comparedOption && currentAnswers.length) {
+        const pairs = pairsFor({ model: comparedOption.model, answers: finalAnswers.get(comparedOption.key)! });
+        if (pairs.length) {
+          const got = await askPairs(attempt, pairs);
+          pairGrades.set(comparedOption.key, got.pairs); acceptedBy = got.by;
+          await keepGrades(`graded-t${attempt}`, got.pairs.flatMap(each => each.grades), got.by);
         }
-        const passed = new Set(reliable());
-        trialRate = runs.flatMap(run => run.results).filter(item => item.pass).length / Math.max(1, runs.flatMap(run => run.results).length);
-        let answers: CaseAnswer[] = [];
-        const picked = await trialOption(pool.ranked, async option => {
-          const result = await runOf(option, true, option.key);
-          if (result.kind === "unavailable" || result.kind === "error") throw new CandidateUnavailable(result.reason);
-          if (result.kind !== "ok") throw stopFor(result, option.model);
-          trialRuns.set(option.key, result); answers = result.answers ?? [];
-          return result.results.some(item => !item.pass && passed.has(item.caseId));
-        });
-        return [
-          { model: current.model, role: "current" as const, answers: runs[0]?.answers ?? [] },
-          ...(picked ? [{ model: picked.model, role: "trial" as const, answers }] : []),
-        ];
-      };
-      // A redo starts by writing the disputed cases again, as round 0's revision.
-      let loop: LoopState = redo ? { ...startLoop(written.version ?? 1, acceptedBar, true), round: 0, status: "regenerating" } : startLoop(1, acceptedBar, true);
-      let widened = acceptedBar === "criteria";
-      /**
-       * Asks a person to grade the loop's samples, and returns the samples they graded right or wrong with their grades, in order,
-       * and who sent them. An answer they could not tell (`unsure`, where allowed) counts for nothing; at least one must be graded.
-       */
-      const askGrades = async (suffix: string, samples: readonly Sample[] = loop.artifact!.samples, questions: GradeQuestion[] = gradeQuestions(bundle, loop), unsure = true) => {
-        const graded = await ctx.loop({
-          name: `grade${suffix}`, state: { grades: {} as Record<string, { verdict: "good" | "bad" | "unsure"; note?: string }>, by: null as string | null },
-          run: async (step, got) => {
-            const open = questions.filter(question => !got.grades[question.id]);
-            if (!open.length) return Loop.break(got);
-            await step.step("ask", async s => {
-              s.state.status = "needs_input"; s.state.phase = "grading"; s.state.questions = open; s.state.live = null; s.state.updatedAt = now();
-              await host.account(s, s.state.input.accountId).jobUpdate({ jobId, status: "needs_input" });
-            });
-            const message = await step.queue.next("answer", { names: ["answers"] });
-            const next = await step.step("apply", async s => {
-              const grades = { ...got.grades }, problems: string[] = [];
-              for (const question of open) {
-                const answer = message.body.answers[question.id];
-                if (answer === undefined) continue;
-                const read = readGrade(answer);
-                if (read && (unsure || read.verdict !== "unsure")) grades[question.id] = read;
-                else problems.push(`${question.id}: answer good${unsure ? ", bad or unsure" : " or bad"}, with an optional note after a colon, such as "bad: C2: <why>"`);
-              }
-              // Answers nobody could judge cannot check the eval: with every one unsure, ask again.
-              if (questions.every(question => grades[question.id]?.verdict === "unsure")) {
-                for (const question of questions) delete grades[question.id];
-                problems.push("every answer: grade at least one Right or Wrong; OpenMerit cannot check its eval on answers nobody could judge");
-              }
-              s.state.questions = []; s.state.status = "running"; s.state.phase = "ranking"; s.state.updatedAt = now();
-              s.state.notices = [...s.state.notices.filter(notice => !notice.startsWith("Answer not used: ")), ...problems.map(problem => `Answer not used: ${problem}`)];
-              await host.account(s, s.state.input.accountId).jobUpdate({ jobId, status: "running" });
-              return { grades, by: message.body.by ?? got.by };
-            });
-            return Loop.continue(next);
-          },
-        });
-        const answered = questions.flatMap((question, index) => {
-          const grade = graded.grades[question.id]!, sample = samples[index]!;
-          return grade.verdict === "unsure" ? [] : [{ sample, grade: { sampleId: sample.id, verdict: grade.verdict, ...(grade.note ? { note: grade.note } : {}) } satisfies SampleGrade }];
-        });
-        for (const [index, question] of questions.entries()) if (graded.grades[question.id]?.verdict === "unsure") { const key = sampleKey(samples[index]!); if (key) unsureKeys.add(key); }
-        const skipped = questions.length - answered.length;
-        if (skipped) await ctx.step(`unsure${suffix}`, async s => { s.state.notices.push(`You could not tell on ${skipped} answer${skipped === 1 ? "" : "s"}, so ${skipped === 1 ? "it counts" : "they count"} for nothing.`); });
-        return { samples: answered.map(item => item.sample), grades: answered.map(item => item.grade), by: graded.by };
-      };
-      /**
-       * The eval's reason, once: every answer of the round, and every kept grade, the person and the eval disagree on is asked again
-       * with the eval's verdict and reason. A grade changed to agree with the eval settles it (a kept one is saved changed); a grade
-       * kept stays a disagreement. Returns the round's grades as they now stand.
-       */
-      const recheck = async (samples: readonly Sample[], grades: SampleGrade[], suffix: string) => {
-        const items = [
-          ...samples.flatMap((sample, index) => (disagrees(sample, grades[index]!) ? [{ sample, grade: grades[index]!, index }] : [])),
-          ...keptDisputes.map(dispute => ({ sample: dispute.sample, grade: dispute.grade, index: -1 })),
-        ];
-        if (!items.length) return grades;
-        const asked = await askGrades(`${suffix}-check`, items.map(item => item.sample), recheckQuestions(bundle, loop.round, items), false);
-        const next = [...grades], changed: EvalGrade[] = [];
-        let settled = 0;
-        for (const [at, item] of items.entries()) {
-          const answer = asked.grades[at]!, note = answer.note ?? item.grade.note;
-          if (!disagrees(item.sample, answer)) settled++;
-          if (item.index >= 0) next[item.index] = { ...next[item.index]!, verdict: answer.verdict, ...(note ? { note } : {}) };
-          else if (!disagrees(item.sample, answer)) {
-            const dispute = keptDisputes.find(each => each.sample.id === item.sample.id)!;
-            changed.push({ ...dispute.kept, verdict: answer.verdict, ...(note ? { note } : {}), by: asked.by ?? dispute.kept.by });
-          }
-        }
-        keptDisputes = keptDisputes.filter(dispute => !changed.some(each => each.caseKey === dispute.kept.caseKey && each.model === dispute.kept.model && answerKey(each) === answerKey(dispute.kept)));
-        await ctx.step(`recheck${suffix}`, async s => {
-          if (changed.length) await host.account(s, s.state.input.accountId).addTaskGrades({ taskId, grades: changed });
-          s.state.notices.push(`You saw the eval's reason on ${items.length} answer${items.length === 1 ? "" : "s"} where it disagreed with you: you changed ${settled} grade${settled === 1 ? "" : "s"} to agree with it and kept ${items.length - settled}.`);
-        });
-        return next;
-      };
-      /** Writes the eval again from a round's grades: only the cases they dispute change, then the loop runs the trial again. */
-      const revise = async (graded: NonNullable<LoopState["artifact"]>, gradedBy: SampleGrade[], round: number, suffix: string) => {
-        // The kept grades the eval disagrees with are disputes too, with the notes they were given.
-        const artifact = { ...graded, samples: [...graded.samples, ...keptDisputes.map(dispute => dispute.sample)] };
-        const grades = [...gradedBy, ...keptDisputes.map(dispute => dispute.grade)];
-        // The person sees where the eval disagreed with them, and why, before it is written again or the run gives up.
-        const byId = new Map(grades.map(grade => [grade.sampleId, grade]));
-        const said = artifact.samples.flatMap(sample => {
-          const grade = byId.get(sample.id);
-          if (!grade || !disagrees(sample, grade)) return [];
-          return [`${sample.caseId} (${sample.model}${sample.id.startsWith("kept:") ? ", graded earlier" : ""}): you said ${grade.verdict === "good" ? "right" : "wrong"}, the eval ${sample.pass ? "passed it" : `failed it${sample.reason ? ` (${sample.reason.slice(0, 200)})` : ""}`}`];
-        });
-        if (said.length) await ctx.step(`disputes${suffix}`, async s => { s.state.notices.push(`In round ${Math.max(1, round)} the eval disagreed with you on ${said.length} answer${said.length === 1 ? "" : "s"}: ${said.join("; ")}.`); });
-        if (round >= MAX_ROUNDS) throw new JobStop("done", "not_accepted", `After ${MAX_ROUNDS} rounds of grading, the eval still disagrees with your grades, so it is not accepted and no model is recommended. Run the task again to start over.`, { kind: "rerun" });
-        const disputed = disputedCases(artifact, grades);
-        const from = { bundle, cases, usable };
-        const revised = await ctx.step({
-          name: `revise${suffix}`, timeout: 0, maxRetries: INTERRUPTIONS,
-          run: async s => {
-            s.state.phase = "cases"; s.state.live = null; s.state.updatedAt = now();
-            const account = host.account(s, s.state.input.accountId);
-            const { config, fetch } = host.settings();
-            let value: GeneratedEval;
-            try {
-              // A self-hosted server's OpenMerit Harness rewrites the eval when it is connected. Otherwise the reviser
-              // and the case writer run on OpenMerit's key, metered in the job's ledger under this round's keys.
-              const own = config.mode === "self-hosted" ? await (await host.memberWriter(s, s.state.input.userId ?? null))?.open(s.abortSignal, from.bundle.output.kind === "json") : undefined;
-              let harness = own?.harness;
-              if (!harness) {
-                const index = catalogueIndex(await host.catalogue(s));
-                const writer = createClient(await keysFor(jobId, account, projectId), { fetch, model: model => index.find(model), timeoutMs: 600_000 });
-                harness = completeHarness(completeWith(writer, { endpoint: OPENROUTER, model: config.models.caseWriter }, jobLedger(account, jobId), `${jobId}/revise-r${round}`, s.abortSignal));
-              }
-              // Every answer the person graded on a case that stays is a constraint: the rewrite must still agree with each, so fixing one
-              // disagreement cannot break an answer they already accepted. The judge checks the rewrite on them, and a rewrite that
-              // still disagrees is revised again, criteria only, up to REVISE_TRIES times; the try with the fewest disagreements stays.
-              const replaced = new Set(from.usable.filter(item => disputed.includes(item.id)).map(item => caseKey(item.input)));
-              const byKey = new Map(from.usable.map(item => [caseKey(item.input), item]));
-              const constraints = (await account.taskGrades(taskId)).filter(item => !replaced.has(item.caseKey) && byKey.has(item.caseKey)).slice(-MAX_CONSTRAINTS);
-              const listed = (items: readonly EvalGrade[]) => items.map(item => `- Case ${byKey.get(item.caseKey)!.id}, ${item.model}'s answer: ${item.output.slice(0, 500)}\n  The person said it is ${item.verdict === "good" ? "right" : "wrong"}.${item.note ? ` Their note: ${redact(item.note)}` : ""}`).join("\n");
-              const feedback = feedbackOf(artifact, grades) + (constraints.length ? `\n\nAnswers the person already graded, which the revised criteria and guardrails must still agree with: pass every one they said is right, fail every one they said is wrong. Do not add a rule that one of them breaks.\n${listed(constraints)}` : "");
-              value = await reviseEval({ bundle: from.bundle, cases: from.usable }, feedback, harness, s.abortSignal, disputed);
-              const judgeOptions = config.openrouter.apiKey && constraints.length ? { client: createClient(await keysFor(jobId, account, projectId), { fetch, model: model => models.priced[model] ?? null }), endpoint: OPENROUTER, model: config.models.judge } : null;
-              /** The constraints a revision disagrees with, as the judge grades them on it, with its reason. */
-              const check = async (candidate: typeof value, attempt: number) => {
-                if (!judgeOptions) return [];
-                const grader = graderFor(candidate.bundle, { judge: judgeOptions });
-                const wrong: { grade: EvalGrade; reason: string }[] = [];
-                for (const [index, item] of constraints.entries()) {
-                  try {
-                    const graded = await grader.grade({ bundle: candidate.bundle, caseItem: byKey.get(item.caseKey)!, output: item.output, toolCalls: item.toolCalls.map((call, at) => ({ id: `call_${at}`, ...call })), ledger: jobLedger(account, jobId), key: `${jobId}/revise-r${round}/check-${attempt}/${index}`, signal: s.abortSignal });
-                    if (graded.pass !== (item.verdict === "good")) wrong.push({ grade: item, reason: graded.reason ?? "it passed" });
-                  } catch (error) { if (s.abortSignal.aborted) throw error; }
-                }
-                return wrong;
-              };
-              let disagreeing = await check(value, 1);
-              for (let attempt = 2; disagreeing.length && attempt <= REVISE_TRIES; attempt++) {
-                const again = `Your revision disagrees with ${disagreeing.length} answer${disagreeing.length === 1 ? "" : "s"} the person graded:\n${disagreeing.map(item => `- Case ${byKey.get(item.grade.caseKey)!.id}, ${item.grade.model}'s answer: ${item.grade.output.slice(0, 500)}\n  The person said it is ${item.grade.verdict === "good" ? "right" : "wrong"}; the revised eval ${item.grade.verdict === "good" ? `fails it: ${item.reason}` : "passes it"}.`).join("\n")}\n\n${feedback}`;
-                const retried = await reviseEval(value, again, harness, s.abortSignal, []);
-                const left = await check(retried, attempt);
-                if (left.length < disagreeing.length) { value = { ...retried, cases: value.cases }; disagreeing = left; }
-              }
-              if (constraints.length && judgeOptions) s.state.notices.push(disagreeing.length
-                ? `The rewrite still disagrees with ${disagreeing.length} of the ${constraints.length} answers you graded before: ${disagreeing.map(item => `${byKey.get(item.grade.caseKey)!.id} (${item.grade.model})`).join(", ")}.`
-                : `OpenMerit checked the rewrite against the ${constraints.length} answers you graded before, and it agrees with all of them.`);
-            } catch (error) {
-              if (s.abortSignal.aborted) throw error;
-              return { error: redact(error instanceof Error ? error.message : String(error)).slice(0, 300) };
-            }
-            // The examples and their labels stay, and so do the written cases the grades did not dispute; the disputed ones are
-            // written again, from the person's grades, which stand in for the label check.
-            const next = [...from.cases.filter(item => item.origin === "example"), ...value.cases.filter(item => item.origin !== "example").map(item => ({ ...item, approved: true }))];
-            const keptIds = new Set(from.usable.filter(item => item.origin !== "example").map(item => item.id));
-            const fresh = next.filter(item => item.origin !== "example" && !keptIds.has(item.id)).length;
-            const spec = specOf(value.bundle);
-            // It is accepted once the person agrees with it, as version 1; until then it lives in this job.
-            s.state.notices.push(`OpenMerit wrote the eval again from your grades of round ${round}.`);
-            s.state.notices.push(`It wrote ${fresh} new case${fresh === 1 ? "" : "s"} in place of the ones you disputed and kept the other ${next.length - fresh} as they were.`);
-            return { spec, cases: next };
-          },
-        });
-        if ("error" in revised) throw new JobStop("failed", "failed", `Writing the eval again from your grades failed: ${revised.error}`, { kind: "rerun" });
-        const before = cases, after = new Set(revised.cases.map(item => item.id));
-        bundle = { ...sent, ...revised.spec }; cases = revised.cases;
-        rewritten = new Set(cases.filter(item => !before.some(each => each.id === item.id)).map(item => item.id));
-        // The replaced cases' grades are retired: a rewrite can ask the same input again, which its old grade would dispute again.
-        const retired = before.filter(item => !after.has(item.id)).map(item => caseKey(item.input));
-        if (retired.length) await ctx.step(`retire${suffix}`, async s => host.account(s, s.state.input.accountId).retireTaskGrades({ taskId, caseKeys: retired }));
-        ({ invalid, usable, caseIds, kinds, counts } = casesOf(cases));
-        loop = advanceLoop(loop, { type: "regenerated" });
-      };
-      /** Who graded the round that accepted the eval. */
-      let acceptedBy: string | null = null, unsampled = false;
-      /** The kept grades the eval disagrees with, as advanceLoop counts them, with the person's verdict, which decides whether one on the current model's answer is tolerated. */
-      const keptEvent = () => keptDisputes.map(dispute => ({ caseId: dispute.sample.caseId, current: dispute.sample.model === current.model, verdict: dispute.grade.verdict }));
-      let evaluated: Awaited<ReturnType<typeof rank>>;
-      for (;;) {
-        while (grade && loop.status !== "accepted") {
-          if (loop.status === "regenerating") await revise({ round: 0, evalVersion: loop.evalVersion, samples: [] }, [], 0, "-r0");
-          const round = loop.round, suffix = round === 1 ? "" : `-r${round}`;
-          const answers = await trial();
-          // The kept grades first, graded again on this eval; then only answers nobody graded, a few at a time once some are kept.
-          await judgeKept(`kept-r${round}`, pickSamples(answers, Infinity));
-          const samples = pickSamples(answers, knownKeys.size ? LATER_PER_MODEL : SAMPLES_PER_MODEL, {
-            skip: sample => excluded.has(sample.caseId) || knownKeys.has(sampleKey(sample) ?? "") || unsureKeys.has(sampleKey(sample) ?? ""), first: sample => rewritten.has(sample.caseId),
-          });
-          // No answer to grade and none kept: the eval is accepted as a first run's is without grading.
-          if (!samples.length && !knownKeys.size) { unsampled = true; break; }
-          loop = advanceLoop(loop, { type: "tried", artifact: { samples } });
-          const blind = samples.length ? await askGrades(suffix) : { samples: [], grades: [], by: null };
-          // The round goes on with the answers the person could judge.
-          loop = { ...loop, artifact: { ...loop.artifact!, samples: blind.samples } };
-          const by = blind.by, grades = await recheck(blind.samples, blind.grades, suffix);
-          if (blind.samples.length) await keepGrades(`graded-r${round}`, blind.samples, grades, by);
-          const artifact = loop.artifact!;
-          loop = advanceLoop(loop, { type: "graded", grades, kept: keptEvent() });
-          if (loop.status === "accepted") acceptedBy = by ?? acceptedBy;
-          else await revise(artifact, grades, round, suffix);
-        }
-        // The search, on the eval a person accepted: on the wide pool once the bar is the criteria. A disputed case is left out for every model.
-        if (loop.bar === "criteria" && !widened) { models = await poolStep("models-criteria", true); pool = models.pool as Pool; widened = true; }
-        const out = new Set([...loop.disputed ?? [], ...excluded]);
-        caseIds = caseIds.filter(id => !out.has(id));
-        evaluated = await rank(loop.round, loop.bar);
-        // The spot-check: a person who just accepted this eval sees a few of the pick's answers before it is recommended. One that
-        // looks wrong means the eval let a weaker model pass: it is disputed, as a trial's would be, and the eval is fixed and searched again.
-        if (!grade || unsampled) break;
-        const pick = taskResult(evaluated, describe, describe(current), rules).pick;
-        const answers = pick ? finalAnswers.get(optionOf(pick).key) : undefined;
-        if (!pick || !answers?.length) break;
-        const samples = pickSamples([{ model: pick.model, role: "candidate", answers }], SPOT_CHECK, { skip: sample => knownKeys.has(sampleKey(sample) ?? "") || unsureKeys.has(sampleKey(sample) ?? "") });
-        if (!samples.length) break;
-        const round = loop.round + 1, suffix = `-r${round}`;
-        loop = { ...loop, round, status: "grading", artifact: { round, evalVersion: loop.evalVersion, samples } };
-        const blind = await askGrades(suffix, samples, gradeQuestions(bundle, loop, true));
-        loop = { ...loop, artifact: { ...loop.artifact!, samples: blind.samples } };
-        const by = blind.by, grades = await recheck(blind.samples, blind.grades, suffix);
-        await keepGrades(`graded-r${round}`, blind.samples, grades, by);
-        const artifact = loop.artifact!;
-        loop = advanceLoop(loop, { type: "graded", grades, kept: keptEvent() });
-        if (loop.status === "accepted") { acceptedBy = by ?? acceptedBy; break; }
-        await revise(artifact, grades, round, suffix);
-        progress = newProgress<Option>(); failedCases.clear(); finalAnswers.clear();
       }
+      if (worseNotes.length) await ctx.step("worse", async s => { s.state.notices.push(...worseNotes); });
+      /** Every answer a person graded in this run, with the judge's grade of it. */
+      const graded = [...pairGrades.values()].flat().flatMap(each => each.grades);
       if (grade) {
-        const suffix = loop.round === 1 ? "" : `-r${loop.round}`;
-        evalVersion = unsampled ? await acceptFirst(`eval${suffix}`, written.source, loop.bar, null) : await acceptFirst(`accept${suffix}`, "grading", loop.bar, acceptedBy);
-        if (!unsampled) {
-          const accepted = { version: evalVersion, barSet: loop.barSet ?? null, disputed: loop.disputed ?? [], examples: [...excluded].filter(isExample), caseKeys: cases.map(item => caseKey(item.input)) };
-          await ctx.step(`accepted${suffix}`, async s => {
-            const set = accepted.barSet;
-            s.state.notices.push(`You accepted the eval as version ${accepted.version}.${set ? ` In round ${set.round} you graded the current model's answer${set.cases.length === 1 ? "" : "s"} to ${set.cases.join(", ")} as wrong, so models are measured against the eval's checks instead of against the current model's score, and the cheapest that meets them is recommended even when it costs more.` : ""}`
-              + (accepted.disputed.length ? ` It still grades an answer to ${accepted.disputed.join(", ")} differently from you, so that case is left out of measurement for every model; the next run you start writes it again from your note.` : "")
-              + (accepted.examples.length ? ` It grades an answer to the coding agent's example${accepted.examples.length === 1 ? "" : "s"} ${accepted.examples.join(", ")} differently from you, so ${accepted.examples.length === 1 ? "it is" : "they are"} left out of measurement for every model until you revise the eval in the app.` : ""));
-            // The grades stay with the task: later runs grade the same answers again and ask only about new ones. Cases the eval no longer has take theirs with them.
+        if (graded.length) agreement = agreementOf(graded);
+        // The person's grades accept the eval. With nothing to grade, such as when the current model is under the floor, no person
+        // checked it, so a first run accepts nothing (the next run writes its cases again) and a changed task's draft stays open.
+        if (graded.length) evalVersion = await acceptFirst("accept", "grading", acceptedBar, acceptedBy);
+        else if (written.reopens === undefined) await ctx.step("unchecked", async s => { s.state.notices.push("No answers came to grade, so no person checked this run's eval and it is not saved: the next run writes its cases again."); });
+        else await ctx.step("draft-open", async s => { s.state.notices.push(`No answers came to grade, so the draft of eval version ${written.reopens! + 1} stays open: review and accept it in the app.`); });
+        if (graded.length) {
+          const accepted = { version: evalVersion!, caseKeys: cases.map(item => caseKey(item.input)) };
+          await ctx.step("accepted", async s => {
+            s.state.notices.push(`Your grades accepted the eval as version ${accepted.version}: later runs measure on it, and check its judge against your grades.`);
+            // The grades stay with the task. Cases the eval no longer has take theirs with them.
             const account = host.account(s, s.state.input.accountId), keep = new Set(accepted.caseKeys);
             await account.retireTaskGrades({ taskId, caseKeys: (await account.taskGrades(taskId)).map(item => item.caseKey).filter(key => !keep.has(key)) });
           });
@@ -1276,6 +1060,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
       }
       // The result, the Top 3, the near misses and the pick are openmerit/engine's, as the CLI's are.
       const result = taskResult(evaluated, describe, describe(current), rules);
+      const compared = grade && comparedOption && currentAnswers.length ? beforeAndAfter({ model: current.model, answers: currentAnswers }, { model: comparedOption.model, answers: finalAnswers.get(comparedOption.key)! }, graded) : null;
       const baseline = measuredModel(result.baseline);
       const candidates = listed(result.candidates);
       const top = result.top.map(measuredModel), cheaper = result.cheaper.map(measuredModel), nearMisses = result.nearMisses.map(measuredModel);
@@ -1358,18 +1143,18 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           // against the criteria, a case the current model failed is confirmed when a person graded its answer wrong; any other may be a wrong expected answer or check.
           const kept = command ? [] : await account.taskGrades(taskId);
           const measured = usable.filter(item => evaluated.items.includes(item.id) && !evaluated.ungradable.includes(item.id));
-          const keys = new Set(measured.map(item => caseKey(item.input)));
           const confirmed = new Set(kept.filter(item => item.verdict === "bad" && item.model === current.model).map(item => item.caseKey));
           // Failed in every settled run of the current model, as a wrong expected answer or check fails: one flaky miss is not one. Errored calls were retried before this.
           const failed = measured.map(item => item.id).filter(id => evaluated.baseline.runs.length > 0 && evaluated.baseline.runs.every(run => run.items[id] === false));
           const confidence = confidenceOf({
-            status: jobStatus, cases: evaluated.evidence.items, repeats,
+            // Try this model runs the suggestion once on every case.
+            status: jobStatus, cases: evaluated.evidence.items, repeats: grade ? 1 : repeats,
             // The customer's eval command runs its own items, which are real.
             realCases: command ? evaluated.evidence.items : measured.filter(item => item.origin !== "written").length,
             grader: chosenEvidence.grader?.value.kind ?? null,
-            // Without grading in this run, only a saved eval's kept grades count: its regrade step already settled the disputed ones.
-            checkedByPerson: grade ? loop.status === "accepted" : written.version !== null && kept.some(item => keys.has(item.caseKey)),
-            unconfirmedFailures: loop.bar === "criteria" ? failed.filter(id => !confirmed.has(caseKeyOf(id) ?? "")) : [],
+            // This run's grades in a first run, else the task's kept grades as the judge grades them again on the saved eval.
+            agreement,
+            unconfirmedFailures: acceptedBar === "criteria" ? failed.filter(id => !confirmed.has(caseKeyOf(id) ?? "")) : [],
           });
           const report: JobResult = {
             failedCases: failedOf(), baselineByKind: evaluated.baseline.byKind, invalidCases: invalid,
@@ -1382,7 +1167,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             approval: chosen ? approvalQuestion(bundle.task, bundle.current.model, chosen) : null, confidence,
             spend: { openmeritUsd: spent.openmeritUsd, customerUsd: spent.customerUsd }, guardrails, notices: [...s.state.notices, ...notices], fixes: [...(s.state.fixes ?? []), ...fixes],
             reportUrl: `${host.settings().config.appUrl}/r/${jobId}/`, catalogueVersion: models.catalogueVersion, cases: counts, ...(evalVersion === null ? {} : { evalVersion }),
-            ...(grade || acceptedBar === "criteria" ? { grading: { rounds: grade ? loop.round : 0, accepted: grade ? loop.status === "accepted" : true, bar: loop.bar, failedChecks: result.failedChecks ?? [], summary: result.summary ?? null, barSet: loop.barSet ?? null } } : {}),
+            ...(acceptedBar === "criteria" ? { grading: { rounds: 0, accepted: true, bar: acceptedBar, failedChecks: result.failedChecks ?? [], summary: result.summary ?? null, barSet: null } } : {}),
+            ...(grade ? { kind: "try" as const, ...(compared ? { comparison: compared } : {}) } : {}), ...(agreement ? { agreement } : {}),
           };
           await finish(s, host, jobId, "done", report, null);
         },

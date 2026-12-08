@@ -1,4 +1,4 @@
-import { ApiError, type Endpoint, type Fix, type GradeCard, type JobView, type MeasuredModel, type Question, type Report } from "../api.ts";
+import { ApiError, type ComparedAnswer, type Endpoint, type Fix, type PairCard, type JobView, type MeasuredModel, type Question, type Report } from "../api.ts";
 import { liveText } from "../live.ts";
 import { date, endpointName, html, setEndpoints, model, modelName, per1k, plural, seconds, usd, type Html } from "../html.ts";
 import type { Ctx, View } from "../view.ts";
@@ -32,7 +32,7 @@ const notRun = (data: Report): boolean => data.status === "baseline_failed" && !
 function title(data: Data): string {
   if (!isLive(data) && notRun(data)) return `${data.task}: the run did not finish`;
   if (isLive(data)) return data.status === "failed" ? `${data.task}: the run did not finish` : data.status === "stopped" ? `${data.task}: stopped` : data.status === "needs_input" ? `${data.task}: needs input` : `${data.task}: evaluating`;
-  if (data.status === "picked" && data.pick) return `${data.task}: switch to ${modelName(data.pick.model)}`;
+  if (data.status === "picked" && data.pick) return `${data.task}: ${data.kind === "try" ? "try" : "switch to"} ${modelName(data.pick.model)}`;
   // Against the criteria, a current model that misses them too is not endorsed: nothing met them.
   if (data.status === "keep_current" && data.grading?.bar === "criteria" && data.grading.failedChecks.length) return `${data.task}: no model meets your checks`;
   if (data.status === "keep_current" && data.baseline) return `${data.task}: keep ${modelName(data.baseline.model)}`;
@@ -50,36 +50,34 @@ function measuring(job: JobView): Html {
       <p class="note">Your coding agent gets the result on its next OpenMerit call, and this page shows the report.</p>`;
 }
 
-// The grading loop, blind: each sampled answer without the model or the eval's own grade, laid out as its card: the task,
-// what the model saw and did, its answer and what a right answer must do. Right, Wrong or Can't tell; Wrong asks which
-// check it breaks and, on the current model's answer, says what that grade changes. The run compares each grade with the
-// eval's, writes the eval again where they differ, and accepts it once they agree. The task page shows this form.
+// Try this model's grading, blind: each case's two answers, the current model's and a cheaper model's in a random order,
+// without the models or the eval's own grades, laid out as its card: the task, the input and the checks once, then Answer A
+// and Answer B side by side. One click grades both. A model the person finds worse is passed over for the next cheaper one.
+// The task page shows this form.
 export function grading(job: JobView): Html {
   return html`<form class="grade-form" data-action="grade">
-    <p>For each answer, read what the model saw and what a right answer must do, then say whether it is right for your product. Pick Can't tell when you can't judge it; it counts for nothing. OpenMerit compares your grades with its eval, fixes the cases where they differ, and searches once they agree.</p>
-    ${job.questions.map((question, index) => (question.card ? gradeCard(question, question.card, index) : plainGrade(question, index)))}
+    <p>Each case shows two answers to the same input: one from the model you use now, one from a cheaper model, in a random order. Say which answers are right for your product. Pick Can't tell when you can't judge; it counts for nothing. OpenMerit suggests the cheaper model only if you find it as good on every case.</p>
+    ${job.questions.map((question, index) => (question.card?.answers ? pairCard(question, question.card, index) : plainGrade(question, index)))}
     <p class="form-error" role="alert" hidden></p>
     <p><button class="btn primary" type="submit">Send ${plural(job.questions.length, "grade")}</button></p>
   </form>`;
 }
 
-function gradeCard(question: Question, card: GradeCard, index: number): Html {
-  const choice = (value: string, label: string, required = false) => html`<label><input type="radio" name="${question.id}" value="${value}"${required ? html` required` : ""}> ${label}</label>`;
+function pairCard(question: Question, card: PairCard, index: number): Html {
+  const options = question.options ?? [];
   return html`<fieldset class="card grade" aria-labelledby="grade-${String(index)}">
     <legend id="grade-${String(index)}">${question.prompt}</legend>
-    <span class="sub">${card.label} · ${card.kind} case ${card.caseId}, written by ${card.writtenBy}</span>
-    ${question.recheck ? html`<div class="card notice grade-recheck"><p>You said: ${question.recheck.youSaid}</p><p>The eval says: ${question.recheck.evalSays}</p><p class="note">Keep your grade, or change it if the eval's reason is right.</p></div>` : ""}
+    <span class="sub">${card.kind} case ${card.caseId}, written by ${card.writtenBy}</span>
     <div class="grade-sec"><span class="sub">The task</span><p>${card.task}</p></div>
-    <div class="grade-sec"><span class="sub">What the model saw</span><pre class="grade-detail">${card.input}</pre></div>
-    ${card.steps.length ? html`<div class="grade-sec"><span class="sub">What it did</span><ol class="grade-steps">${card.steps.map((step) => html`<li>Called <code>${step.name}(${step.arguments})</code>${step.result === undefined ? "" : html`, which returned:<pre class="grade-detail">${step.result}</pre>`}</li>`)}</ol></div>` : ""}
-    <div class="grade-sec"><span class="sub">Its answer</span><pre class="grade-detail">${card.output || "(no text)"}</pre></div>
+    <div class="grade-sec"><span class="sub">The input</span><pre class="grade-detail">${card.input}</pre></div>
+    <div class="grade-pair">${card.answers.map((answer) => html`<div class="grade-side">
+      <span class="sub">Answer ${answer.side}</span>
+      ${answer.steps.length ? html`<ol class="grade-steps">${answer.steps.map((step) => html`<li>Called <code>${step.name}(${step.arguments})</code>${step.result === undefined ? "" : html`, which returned:<pre class="grade-detail">${step.result}</pre>`}</li>`)}</ol>` : ""}
+      <pre class="grade-detail">${answer.output || "(no text)"}</pre>
+    </div>`)}</div>
     ${card.checks.length ? html`<div class="grade-sec"><span class="sub">A right answer must</span><ul class="grade-checks">${card.checks.map((check) => html`<li><code>${check.id}</code><span>${check.text}</span></li>`)}</ul></div>` : ""}
-    <div class="grade-choice" role="radiogroup" aria-label="Your grade">${choice("good", "Right", true)}${choice("bad", "Wrong")}${(question.options ?? []).some((option) => option.value === "unsure") ? choice("unsure", "Can't tell") : ""}</div>
-    <div class="grade-why">
-      ${card.checks.length ? html`<span class="sub">Which check does it break?</span><div class="grade-rules">${card.checks.map((check) => html`<label><input type="checkbox" name="${question.id}.checks" value="${check.id}"> ${check.id}</label>`)}</div>` : ""}
-      ${question.ifWrong ? html`<p class="note grade-warn">${question.ifWrong}</p>` : ""}
-    </div>
-    <label class="grade-note"><span class="sub">Why? What should it have done? (optional)</span><textarea name="${question.id}.note" rows="2"></textarea></label>
+    <div class="grade-choice" role="radiogroup" aria-label="Which answers are right">${options.map((option, at) => html`<label><input type="radio" name="${question.id}" value="${option.value}"${at === 0 ? html` required` : ""}> ${option.label}</label>`)}</div>
+    <label class="grade-note"><span class="sub">What is wrong, and in which answer? (optional)</span><textarea name="${question.id}.note" rows="2"></textarea></label>
   </fieldset>`;
 }
 
@@ -98,16 +96,14 @@ function plainGrade(question: Question, index: number): Html {
   </fieldset>`;
 }
 
-// The grades as the coding agent sends them: good, bad or unsure, then for bad the checks it breaks, and the note, after colons ("bad: C2: why").
+// The grades as the coding agent sends them: the choice, then the note after a colon ("only_a: B missed the refund").
 export async function sendGrades(form: HTMLFormElement, job: JobView, ctx: Ctx): Promise<void> {
   const values = new FormData(form), error = form.querySelector<HTMLElement>(".form-error");
   const answers = Object.fromEntries(job.questions.flatMap((question) => {
-    const verdict = values.get(question.id);
-    if (!verdict) return [];
+    const choice = values.get(question.id);
+    if (!choice) return [];
     const note = String(values.get(`${question.id}.note`) ?? "").trim();
-    const checks = verdict === "bad" ? values.getAll(`${question.id}.checks`).map(String) : [];
-    const why = [checks.join(", "), note].filter(Boolean).join(": ");
-    return [[question.id, why ? `${String(verdict)}: ${why}` : String(verdict)]];
+    return [[question.id, note ? `${String(choice)}: ${note}` : String(choice)]];
   }));
   try {
     await ctx.api.send("POST", `/api/runs/${encodeURIComponent(job.jobId)}/answers`, { answers });
@@ -190,7 +186,7 @@ function live(job: JobView): Html {
     queued: html`<span class="pill">Queued</span><p class="note">The run starts in a moment.</p>`,
     running: job.live ? measuring(job) : html`<span class="pill live">Evaluating</span><span class="sub">${job.phase.replace("_", " ")} · ${progress}</span><p class="note">Your coding agent gets the result on its next OpenMerit call, and this page shows the report.</p>`,
     needs_input: job.phase === "grading"
-      ? html`<span class="pill warn">Waiting for your grades</span><p class="note">${plural(job.questions.length, "answer")} to grade. <a href="/tasks/?task=${encodeURIComponent(job.taskId)}">Grade them on ${job.task}</a> or in your coding agent; the run continues once every answer has a grade.</p>`
+      ? html`<span class="pill warn">Waiting for your grades</span><p class="note">${plural(job.questions.length, "case")} to grade. <a href="/tasks/?task=${encodeURIComponent(job.taskId)}">Grade them on ${job.task}</a> or in your coding agent; the run continues once every case has a grade.</p>`
       : html`<span class="pill warn">Needs input</span><p class="note">${plural(job.questions.length, "question")}, such as a check of the test labels. <a href="/tasks/?task=${encodeURIComponent(job.taskId)}">Answer them on ${job.task}</a> or in your coding agent; the run continues once they are answered.</p>`,
     failed: html`<p>${job.error ?? "The run stopped before it could recommend a model."}</p>${again()}`,
     stopped: html`<p>The run was stopped${job.error ? `: ${job.error}` : "."}</p>${again()}`,
@@ -221,7 +217,7 @@ function pickCard(report: Report): Html {
   const measured = report.candidates.find((item) => item.model === pick.model && item.endpoint === pick.endpoint);
   const vs = (value: string): Html => (base ? html`<br>${modelName(base.model)}: ${value}` : html``);
   return html`<div class="card">
-        <div class="pick-head"><span class="pick-model">${model(pick.model)}</span><span class="pill good">Recommended</span></div>
+        <div class="pick-head"><span class="pick-model">${model(pick.model)}</span><span class="pill good">${report.kind === "try" ? "Try this model" : "Recommended"}</span></div>
         <span class="sub">${endpointName(pick.endpoint)} · <code>${pick.endpointModel}</code></span>
         <div class="stats">
           <div class="stat"><b>${pick.passes}/${pick.total}</b><span>cases passed${vs(base ? `${base.passes}/${base.total}` : "–")}</span></div>
@@ -230,7 +226,36 @@ function pickCard(report: Report): Html {
         </div>
         ${pick.savingPerCallUsd && pick.savingPerCallUsd > 0 ? html`<p class="note">It saves about ${per1k(pick.savingPerCallUsd)} per 1,000 calls${pick.paybackCalls ? `, so this run's cost is repaid after about ${pick.paybackCalls.toLocaleString("en-US")} calls` : ""}.</p>` : ""}
         ${report.grading?.bar === "criteria" && report.grading.summary ? html`<p class="note">${report.grading.summary}</p>` : ""}
+        ${report.kind === "try" ? html`<p class="note">It is the first model OpenMerit tried that did as well as ${base ? modelName(base.model) : "the model in use now"}, not necessarily the cheapest that could. Run the task again to search every model.</p>` : ""}
       </div>`;
+}
+
+// Try this model's before and after: each case's input, the answer of the model in use now and the cheaper model's side by
+// side, each marked with the judge's grade and, where the person graded it, theirs. Cases where the two differ come first;
+// those where both passed and nobody graded them fold away.
+function beforeAndAfter(report: Report): Html {
+  const compared = report.comparison;
+  if (!compared?.rows.length) return html``;
+  const passed = (key: "current" | "candidate") => compared.rows.filter((row) => row[key].pass).length;
+  const quiet = (row: (typeof compared.rows)[number]) => row.current.pass && row.candidate.pass && !row.current.graded && !row.candidate.graded;
+  const marks = (side: ComparedAnswer) => html`<span class="pill ${side.pass ? "good" : "bad"}">Judge: ${side.pass ? "passed" : "failed"}</span>${side.graded ? html` <span class="pill ${side.graded === "good" ? "good" : "bad"}">You: ${side.graded === "good" ? "right" : "wrong"}</span>` : ""}`;
+  const row = (item: (typeof compared.rows)[number]) => html`<div class="compare-row">
+      <span class="sub">${item.kind} case ${item.caseId}</span>
+      <pre class="grade-detail">${item.input}</pre>
+      <div class="grade-pair">${([["Before", compared.current, item.current], ["After", compared.candidate, item.candidate]] as const).map(([label, name, side]) => html`<div class="grade-side">
+        <span class="sub">${label}: ${modelName(name)}</span><div class="compare-marks">${marks(side)}</div>
+        <pre class="grade-detail">${side.output || "(no text)"}</pre>${side.reason && !side.pass ? html`<p class="note">${side.reason}</p>` : ""}
+      </div>`)}</div>
+    </div>`;
+  const shown = compared.rows.filter((item) => !quiet(item)), folded = compared.rows.filter(quiet);
+  return html`<section aria-labelledby="before-after">
+      <h2 id="before-after">Before and After</h2>
+      <div class="card">
+        <p>${modelName(compared.current)} passed ${passed("current")} of ${compared.rows.length} cases, ${modelName(compared.candidate)} ${passed("candidate")}.${report.agreement ? ` The judge agreed with your grades on ${report.agreement.agreed} of ${report.agreement.total} answers.` : ""}</p>
+        ${shown.map(row)}
+        ${folded.length ? html`<details class="compare-more"><summary>${plural(folded.length, "more case")} where both passed</summary>${folded.map(row)}</details>` : ""}
+      </div>
+    </section>`;
 }
 
 // How far the verdict can be trusted, and what limits it; older reports and runs without a verdict have none.
@@ -305,6 +330,7 @@ function report(data: Report, admin: boolean): Html {
   const near = (item: MeasuredModel) => item.role === "candidate" && misses.some((miss) => miss.model === item.model && miss.endpoint === item.endpoint);
   return html`<div class="eyebrow"><a href="/">Runs</a><span>›</span><span>${data.jobId}</span><span>Measured ${date(data.createdAt)}</span></div>
     <h1 class="title">${title(data)}</h1>
+    ${beforeAndAfter(data)}
     <div class="pick">${pickCard(data)}${change(data)}</div>
     ${confidence(data)}
 

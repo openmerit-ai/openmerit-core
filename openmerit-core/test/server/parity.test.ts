@@ -3,13 +3,13 @@
 // what needs a person, grades and the switch, waits on the confirm page.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bundle, caller, CLERK, fakeModels, personGrade, startApp, stop, subscribe, waitFor } from "./helpers.ts";
+import { bundle, caller, CLERK, fakeModels, pairGrade, startApp, stop, subscribe, waitFor } from "./helpers.ts";
 
 type Question = { id: string; kind: string; detail?: string };
 type Run = { status: string; report?: null; questions?: Question[]; pick?: { model: string } | null; approval?: { id: string } | null };
 
-/** What a person answers: a label check's queue, or a grade of the answer as OpenMerit's fake grades it. */
-const answerFor = (question: Question) => (question.id.startsWith("label_") ? "billing" : personGrade(question.detail ?? ""));
+/** What a person answers: a label check's queue, or a pair's grade as OpenMerit's fake grades its answers. */
+const answerFor = (question: Question) => (question.id.startsWith("label_") ? "billing" : pairGrade(question.detail ?? ""));
 
 test("a run goes from its label check to the switch through the web app alone, through MCP tools alone, and moving between them", async () => {
   const models = await fakeModels();

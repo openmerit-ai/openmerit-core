@@ -123,7 +123,7 @@ async function launch(client: AppClient, input: { accountId: string; projectId: 
     repeats: Math.max(1, guardrails.effective.repeats ?? DEFAULT_REPEATS), budgetUsd: guardrails.effective.budgetUsd ?? config.limits.defaultJobBudgetUsd,
     costPerCall: model => callCost(index.find(model), input.bundle), judge: needsJudge(input.bundle) ? config.models.judge : null,
     // As the job decides: a person grades a first run's answers, before any eval is accepted, and a changed task's draft.
-    grading: input.kind === "run" && (!accepted || ids.reopened) && !!config.openrouter.apiKey,
+    trying: input.kind === "run" && (!accepted || ids.reopened) && !!config.openrouter.apiKey,
   });
   await task.recordJob({ jobId, bundle: input.bundle, agent: input.agent, kind: input.kind });
   await client.job.create([jobId], { input: { accountId: input.accountId, projectId: input.projectId, taskId, environment: input.environment, agent: input.agent, bundle: input.bundle, kind: input.kind, trigger: input.trigger, userId: input.userId, provisional, createdAt: new Date().toISOString() } });

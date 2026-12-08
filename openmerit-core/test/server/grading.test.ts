@@ -1,4 +1,4 @@
-// A job from its label check to a watch: a person grades its trial and a run's answers, the coding agent
+// A job from its label check to a watch: a person compares a cheaper model's answers with the current model's, the coding agent
 // sends back the user's decision, and later runs reuse the accepted eval. The app runs in a child process
 // so a test can restart it mid-job.
 import assert from "node:assert/strict";
@@ -6,12 +6,14 @@ import { test } from "node:test";
 import { createClient } from "rivetkit/client";
 import type { Registry } from "../../src/server/registry.ts";
 import type { TaskBundle } from "../../src/ranking/index.ts";
-import { bundle, caller, CLERK, costOf, crash, fakeCapture, fakeModels, startApp, stop, subscribe, sum, untilDone, personGrade, waitFor, writerCalls, WEAK_BELOW, WRITTEN, catalogue, type Data, type FakeModels, type Result } from "./helpers.ts";
+import { bundle, caller, CLERK, costOf, crash, fakeCapture, fakeModels, startApp, stop, subscribe, sum, untilDone, pairGrade, waitFor, writerCalls, WEAK_BELOW, WRITTEN, catalogue, type Data, type FakeModels, type Result } from "./helpers.ts";
+import { buildPool } from "../../src/job/pool.ts";
+import { tryOrder } from "../../src/server/engine.ts";
 
 /** What every call the fake answered cost, for a job none of whose steps ran twice. */
 const sentCost = (models: FakeModels) => sum(models.calls.map(call => costOf(call.model)));
 
-test("a job waits on its label check across a restart, then a person grades its trial, it measures on OpenRouter and the customer's endpoint, and a watch re-runs it", async () => {
+test("a job waits on its label check across a restart, then a person compares a cheaper model's answers, and a watch re-runs it with a search over OpenRouter and the customer's endpoint", async () => {
   const models = await fakeModels();
   const posthog = await fakeCapture();
   const events = (name: string) => posthog.events.filter(event => event.event === name);
@@ -56,12 +58,12 @@ test("a job waits on its label check across a restart, then a person grades its 
     assert.equal(answered.isError, false, answered.text);
     const done = await untilDone(agent(), jobId);
     assert.equal(done.data.status, "done", done.text);
-    const measured = done.data.result as Result;
-    assert.equal(measured.status, "picked");
+    const measured = done.data.result as Result & { kind?: string };
+    assert.deepEqual([measured.status, measured.kind], ["picked", "try"]);
     assert.equal(new URL(measured.reportUrl).pathname, `/r/${jobId}/`, "the app serves reports at /r/<id>/");
-    // Every case, three times: the seven examples and both written cases.
-    assert.equal(measured.pick!.total, 27);
-    assert.equal(measured.pick!.passes, 27);
+    // Try this model runs the suggestion once on every case: the seven examples and both written cases.
+    assert.equal(measured.pick!.total, 9);
+    assert.equal(measured.pick!.passes, 9);
     // The pick says after how many calls its saving repays what the run cost.
     assert.equal(measured.pick!.paybackCalls, Math.ceil((measured.spend.openmeritUsd + measured.spend.customerUsd) / measured.pick!.savingPerCallUsd!));
     assert.match(done.text, /which the saving repays after about [\d,.]+( thousand| million)? calls/);
@@ -71,17 +73,14 @@ test("a job waits on its label check across a restart, then a person grades its 
     assert.ok(Object.keys(WRITTEN).every(ticket => models.calls.some(call => call.ticket === ticket)), "both written cases are measured");
     assert.equal(writerCalls(models).length, 2, "the restart writes no new cases");
 
-    // OpenRouter calls carry OpenMerit's key; the customer's endpoint gets the customer's key, decrypted in memory.
-    assert.ok(models.calls.filter(call => call.model !== "acme/fine-tune-1").every(call => call.auth === "Bearer or-test-key"));
-    const fineTune = models.calls.filter(call => call.model === "acme/fine-tune-1");
-    assert.ok(fineTune.length > 0 && fineTune.every(call => call.auth === `Bearer ${customerKey}`));
-    const report = await agent().api<{ candidates: { model: string; inCatalogue: boolean; funding: string; stage: string }[]; spend: Result["spend"] }>(`/api/runs/${jobId}`);
-    assert.deepEqual(report.body.candidates.filter(item => item.model === "acme/fine-tune-1").map(item => [item.inCatalogue, item.funding, item.stage]), [[false, "customer", "challenger"]]);
-    assert.ok(Math.abs(report.body.spend.customerUsd - fineTune.length * costOf("acme/fine-tune-1")) < 1e-9);
-    assert.ok(Math.abs(report.body.spend.openmeritUsd + report.body.spend.customerUsd - sentCost(models)) < 1e-9);
+    // OpenRouter calls carry OpenMerit's key. Try this model runs no model off the catalogue, so the customer's endpoint waits for a search.
+    assert.ok(models.calls.every(call => call.auth === "Bearer or-test-key"));
+    const report = await agent().api<{ spend: Result["spend"] }>(`/api/runs/${jobId}`);
+    assert.equal(report.body.spend.customerUsd, 0);
+    assert.ok(Math.abs(report.body.spend.openmeritUsd - sentCost(models)) < 1e-9);
 
     const markdown = await agent().fetch(`/api/r/${jobId}.md`);
-    assert.match(await markdown.text(), /^# OpenMerit report: ticket classifier[\s\S]*acme\/fine-tune-1` \(measured only\)/);
+    assert.match(await markdown.text(), /^# OpenMerit report: ticket classifier/);
     assert.equal((await caller(app, "test:user_z:org_other:admin").fetch(`/api/r/${jobId}.md`)).status, 404, "another account cannot read the report");
     const share = await agent().api<{ url: string }>(`/api/runs/${jobId}/share`, { method: "POST" });
     const publicPath = new URL(share.body.url).pathname;
@@ -117,8 +116,17 @@ test("a job waits on its label check across a restart, then a person grades its 
     assert.deepEqual(first?.result && [first.result.status, first.result.model, first.result.from], ["picked", measured.pick!.model, "openai/gpt-5.4"]);
     assert.deepEqual([first?.askedBy, listed.find(run => run.kind === "watch")?.askedBy], ["claude-code", null]);
     assert.equal(writerCalls(models).length, 2, "the watch job writes no new cases");
-    const watched = await agent().api<{ pick: { total: number } }>(`/api/runs/${runs.body.find(run => run.kind === "watch")!.id}`);
-    assert.equal(watched.body.pick.total, 27);
+    // The watch run searches every model, the customer's fine-tune among them, three times on every case.
+    const watchId = runs.body.find(run => run.kind === "watch")!.id;
+    const watched = await agent().api<{ pick: { total: number }; kind?: string; candidates: { model: string; inCatalogue: boolean; funding: string; stage: string }[]; spend: Result["spend"] }>(`/api/runs/${watchId}`);
+    assert.deepEqual([watched.body.pick.total, watched.body.kind], [27, undefined]);
+    // The customer's endpoint gets the customer's key, decrypted in memory.
+    const fineTune = models.calls.filter(call => call.model === "acme/fine-tune-1");
+    assert.ok(fineTune.length > 0 && fineTune.every(call => call.auth === `Bearer ${customerKey}`));
+    assert.ok(models.calls.filter(call => call.model !== "acme/fine-tune-1").every(call => call.auth === "Bearer or-test-key"));
+    assert.deepEqual(watched.body.candidates.filter(item => item.model === "acme/fine-tune-1").map(item => [item.inCatalogue, item.funding, item.stage]), [[false, "customer", "challenger"]]);
+    assert.ok(Math.abs(watched.body.spend.customerUsd - fineTune.length * costOf("acme/fine-tune-1")) < 1e-9);
+    assert.match(await (await agent().fetch(`/api/r/${watchId}.md`)).text(), /acme\/fine-tune-1` \(measured only\)/);
     const tasks = await agent().tool("openmerit_tasks", {});
     assert.match(tasks.text, /ticket classifier \[[\w-]+\] \(acme\/support\): openai\/gpt-5\.4 → .*, picked, watching/);
 
@@ -263,118 +271,83 @@ test("the coding agent sends back the user's decision on a result's change: an a
   } finally { await stop(app); await models.close(); }
 });
 
-test("a person grades a run's answers: a disagreement writes the eval again, agreement accepts it, grades are never asked twice, and a later dispute rewrites only its case", async () => {
+test("Try this model: a person compares blind pairs, a model they grade worse is passed over for the next, the result shows the before and after, and a later run searches every model and checks the judge against the grades", async () => {
   const models = await fakeModels();
   const app = await startApp({ models, env: CLERK });
   try {
     await subscribe(app, "org_grade");
     const agent = caller(app, "test:user_g:org_grade:admin");
+    // The cheaper models Try this model tries, in its order. The first answers "Billing" for "billing": the label grader passes it, a strict person does not.
+    const pool = buildPool({ catalogue, endpoints: [{ id: "openrouter", kind: "openrouter", baseUrl: "https://openrouter.test/v1", allowedModels: "all", funding: "openmerit" }], bundle: bundle("graded classifier", false) as TaskBundle, guardrails: {} });
+    const [first, second] = tryOrder(pool.ranked, pool.baseline!.eci);
+    models.capitalizes = model => model === first!.model;
     const started = await agent.tool("openmerit_recommend", { bundle: bundle("graded classifier", false), environment: "acme/grade" });
     const jobId = started.data.job_id as string;
-    // A first run may run its grading trial once per round, and its estimate says so.
-    assert.equal((started.data.estimate as { rounds: number }).rounds, 3);
-    assert.match(started.text, /Before it searches, you grade answers of the current model and a cheaper one: .* up to 3 rounds/);
+    assert.equal((started.data.estimate as { tries: number }).tries, 3);
+    assert.match(started.text, /It tries up to 3 cheaper models in turn, and asks you to compare 6 pairs of answers from each one that matches your current model\./);
     const result = () => agent.tool("openmerit_result", { job_id: jobId });
 
-    // Round 1, before any search: the current model's answers and a cheaper model's from the trial, without the eval's grade.
+    // Six pairs of the eight cases, each the current model's answer and the first model's, blind and in a random order.
     const asked = await waitFor(result, value => value.data.phase === "grading");
-    const questions = asked.data.questions as { id: string; detail: string; ifWrong?: string; card: { label: string; checks: { id: string }[] } }[];
-    assert.ok(questions.length > 6 && questions.every(question => question.id.startsWith("grade_graded_classifier_r1_")), asked.text);
-    assert.match(asked.text, /It needs a person to grade its answers[^]*Never grade for them/);
-    // Blind: no question names its model or the eval's grade. Only the current model's answers say what a Wrong grade changes.
-    const current = questions.filter(question => question.ifWrong);
-    const cheaper = questions.filter(question => !question.ifWrong);
-    assert.ok(current.length > 0 && cheaper.length > 0, JSON.stringify(questions.map(question => question.detail.split("\n")[0])));
-    assert.ok(questions.every(question => !/OpenMerit's grade|passed|failed|gpt-|your current model|cheaper model/.test(question.detail)), "a person judges the answer, blind to the model and the eval's grade");
-    assert.ok(questions.every(question => /^Answer [A-Z]{2}, \S+ case \S+, written by /.test(question.detail) && question.detail.includes("\nTask: ")), questions[0]?.detail);
-    assert.ok(current.every(question => personGrade(question.detail) === "good"), "the fake's current model answers every case right");
-    // The trial moved down the pool to a model the fake answers wrongly, so a person sees wrong answers too.
-    assert.ok(cheaper.length > 0 && cheaper.some(question => personGrade(question.detail) === "bad"), JSON.stringify(cheaper.map(question => question.detail.split("\n")[0])));
-    const screened = models.calls.filter(call => !call.ticket.startsWith("writer:")).map(call => call.model);
-    assert.equal(new Set(screened).size, 1 + new Set(screened.filter(model => model !== "openai/gpt-5.4")).size);
-    assert.ok(new Set(screened.filter(model => model !== "openai/gpt-5.4")).size <= Math.ceil(Math.log2(catalogue.models.length + 1)), "only the trial's models ran before grading, not the search");
-    const mine = current[0]!;
-    // Grading is the review: nothing is accepted until the person agrees with the eval.
+    const questions = asked.data.questions as { id: string; detail: string; options: { value: string }[] }[];
+    assert.ok(questions.length === 6 && questions.every(question => question.id.startsWith("grade_graded_classifier_t1_")), asked.text);
+    assert.match(asked.text, /It needs a person to compare pairs of answers[^]*never guess or say which is which, and never grade for them/);
+    assert.ok(questions.every(question => !/gpt-|passed|failed|current model|cheaper/.test(question.detail) && /\nAnswer A:\n[^]*\nAnswer B:\n/.test(question.detail)), questions[0]?.detail);
+    // Only the current model and the first model in the order ran: no search.
+    const ran = new Set(models.calls.filter(call => !call.ticket.startsWith("writer:")).map(call => call.model));
+    assert.deepEqual([...ran].sort(), ["openai/gpt-5.4", first!.model].sort());
+    // Nothing is accepted before the person grades.
     const [task] = (await agent.api<{ id: string }[]>("/api/tasks")).body;
     assert.equal((await agent.api<{ accepted: unknown }>(`/api/tasks/${task!.id}/eval`)).body.accepted, null);
-    // A wrong grade is refused and asked again; a person grades in the app as the coding agent does.
-    const refused = await agent.api<{ notices: string[]; questions: unknown[] }>(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: { [mine.id]: "maybe" } }) });
-    assert.equal(refused.status, 200);
+    // An answer that is not a choice is refused and asked again; a person grades in the app as the coding agent does.
+    const mine = questions[0]!;
+    const refused = await agent.api<{ notices: string[] }>(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: { [mine.id]: "maybe" } }) });
     assert.ok(refused.body.notices.some(notice => notice.startsWith(`Answer not used: ${mine.id}`)), refused.body.notices.join("\n"));
-    const grades = Object.fromEntries(questions.map(question => [question.id, question === mine ? "bad: the queue should name the product area" : personGrade(question.detail)]));
-    const sent = await agent.api(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: grades }) });
-    assert.equal(sent.status, 200);
-    // Where the eval disagrees, the person sees its verdict and reason once and decides: here they keep their grade.
-    const recheck = await waitFor(result, value => value.data.phase === "grading" && (value.data.questions as { id: string }[]).some(question => question.id.includes("_r1_check_")));
-    const rechecked = recheck.data.questions as { id: string; detail: string }[];
-    const onMine = rechecked.find(question => question.detail.startsWith(mine.detail.split("\n")[0]!) && question.detail.includes("You said: Wrong answer (the queue should name the product area)."));
-    assert.ok(onMine && onMine.detail.split("\n")[2] === "The eval says: Right answer", JSON.stringify(rechecked.map(question => question.detail.split("\n").slice(0, 3))));
-    const keptGrade = await agent.api(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: Object.fromEntries(rechecked.map(question => [question.id, question === onMine ? "bad" : personGrade(question.detail)])) }) });
-    assert.equal(keptGrade.status, 200);
+    const grades = Object.fromEntries(questions.map(question => [question.id, pairGrade(question.detail)]));
+    assert.ok(Object.values(grades).some(grade => grade === "only_a" || grade === "only_b"), "the person finds the first model worse on a billing ticket");
+    assert.equal((await agent.api(`/api/runs/${jobId}/answers`, { method: "POST", body: JSON.stringify({ answers: grades }) })).status, 200);
 
-    // Round 2's trial runs on the eval written again from that grade, against its checks, since the current model's own answer looked wrong.
-    const again = await waitFor(result, value => value.data.phase === "grading" && (value.data.questions as { id: string }[])[0]!.id.includes("_r2_"), 120_000);
-    assert.ok(models.calls.some(call => call.ticket === "reviser"), "the reviser ran on OpenMerit's key");
-    assert.ok((again.data.notices as string[]).includes("OpenMerit wrote the eval again from your grades of round 1."), JSON.stringify(again.data.notices));
-    // The rewrite was checked against every answer graded on a case it kept, so fixing one disagreement cannot break an accepted answer.
-    assert.ok((again.data.notices as string[]).some(notice => /^OpenMerit checked the rewrite against the \d+ answers you graded before, and it agrees with all of them\.$/.test(notice)), JSON.stringify(again.data.notices));
-    // The person sees where the eval disagreed with them: the current model's answer they graded wrong, which the eval passed.
-    assert.ok((again.data.notices as string[]).some(notice => notice.startsWith("In round 1 the eval disagreed with you on ") && notice.includes(`openai/gpt-5.4): you said wrong, the eval passed it`)), JSON.stringify(again.data.notices));
-    // Round 2 asks only about answers nobody graded, a few at a time, starting with the rewritten case.
-    const answerOf = (detail: string) => detail.replace(/, round \d+/, "");
-    const round2 = again.data.questions as { id: string; detail: string }[];
-    assert.ok(round2.length > 0 && round2.length <= 4, `${round2.length} questions in round 2`);
-    const round1 = new Set(questions.map(question => answerOf(question.detail)));
-    assert.ok(round2.every(question => !round1.has(answerOf(question.detail))), "no answer is asked about twice");
-    const spotChecked: { id: string; prompt: string; detail: string }[][] = [];
-    const done = await untilDone(agent, jobId, undefined, questions => spotChecked.push(questions));
+    // The person found it worse, so the next model in the order runs, and its pairs are asked under their own IDs, on the
+    // 2 cases not shown yet: the current model's answers to the other 6 would be the same, and give its side away.
+    const again = await waitFor(result, value => value.data.phase === "grading" && (value.data.questions as { id: string }[])[0]!.id.includes("_t2_"), 120_000);
+    assert.equal((again.data.questions as unknown[]).length, 2);
+    // Why the first model was passed over names both models, so it waits until grading ends.
+    const worse = (notices: readonly string[]) => notices.some(notice => notice.startsWith(`You graded ${first!.model}'s answers worse than openai/gpt-5.4's on case`));
+    assert.ok(!worse(again.data.notices as string[]), JSON.stringify(again.data.notices));
+    const done = await untilDone(agent, jobId);
     assert.equal(done.data.status, "done", done.text);
-    const report = (await agent.api<{ grading: { rounds: number; accepted: boolean; bar: string; summary: string | null }; evalVersion: number }>(`/api/runs/${jobId}`)).body;
-    // The coding agent is told the result's confidence, to pass on with the verdict.
+    type Report = { status: string; kind?: string; pick: { model: string; total: number } | null; candidates: { model: string; note: string }[]; agreement?: { agreed: number; total: number; falsePass: number; falseFail: number }; comparison?: { current: string; candidate: string; rows: { caseId: string; current: { graded?: string }; candidate: { graded?: string } }[] }; evalVersion: number; notices: string[]; search: { finalists: string[] } };
+    const report = (await agent.api<Report>(`/api/runs/${jobId}`)).body;
+    assert.deepEqual([report.status, report.kind, report.pick?.model, report.pick?.total], ["picked", "try", second!.model, 8]);
+    assert.match(report.candidates.find(item => item.model === first!.model)!.note, /^you graded its answers worse than the current model's on cases? /);
+    assert.ok(worse(report.notices), JSON.stringify(report.notices));
+    // The judge passed every "Billing" the person graded wrong: the agreement counts them apart.
+    const billing = questions.filter(question => pairGrade(question.detail) !== "both").length;
+    assert.deepEqual(report.agreement, { agreed: 16 - billing, total: 16, falsePass: billing, falseFail: 0 });
+    // Before and after: every case, the current model's answer next to the suggestion's, the graded ones marked.
+    assert.deepEqual([report.comparison?.current, report.comparison?.candidate, report.comparison?.rows.length], ["openai/gpt-5.4", second!.model, 8]);
+    assert.equal(report.comparison!.rows.filter(row => row.current.graded && row.candidate.graded).length, 2);
+    assert.match(done.text, new RegExp(`Before and after on 8 cases: openai/gpt-5\\.4 passed 8, ${second!.model.replaceAll(".", "\\.")} passed 8\\. The judge agreed with your grades on ${16 - billing} of 16 answers; it passed ${billing} you graded wrong\\.`));
+    assert.match(done.text, /Try this model: \S+ on openrouter, 8\/8 cases passed[^\n]*running the task again searches every model\./);
     assert.match(done.text, /Confidence: (High|Medium|Low)\. .*Tell the user this confidence and its reasons with the verdict\./);
-    // Two trial rounds, then the spot-check of the pick, which counts toward the 3 rounds.
-    assert.deepEqual([report.grading.rounds, report.grading.accepted, report.grading.bar, report.evalVersion], [3, true, "criteria", 1]);
-    assert.match(report.grading.summary ?? "", /^Your current model meets your checks(, though it fails \d+ of its \d+ case runs)?[;,]/);
-    assert.match(done.text, /You accepted the eval as version 1\. In round 1 you graded the current model's answer to \S+ as wrong, so models are measured against the eval's checks/);
-    const evaluation = (await agent.api<{ accepted: { version: number; source: string; by: string | null; bar: string; spec: { criteria?: string[] } } }>(`/api/tasks/${task!.id}/eval`)).body.accepted;
-    assert.deepEqual([evaluation.version, evaluation.source, evaluation.by, evaluation.bar], [1, "grading", "user_g", "criteria"]);
-    assert.deepEqual(evaluation.spec.criteria, ["The queue is the one the ticket's main problem belongs to."]);
+    // The Markdown report, which a public link can share, carries no answer.
+    assert.doesNotMatch(await (await agent.fetch(`/api/r/${jobId}.md`)).text(), /Billing|"ticket"/);
+    // The person's grades accepted the eval.
+    const evaluation = (await agent.api<{ accepted: { version: number; source: string; by: string | null; bar: string } }>(`/api/tasks/${task!.id}/eval`)).body.accepted;
+    assert.deepEqual([evaluation.version, evaluation.source, evaluation.by, evaluation.bar, report.evalVersion], [1, "grading", "user_g", "current", 1]);
 
-    // Before it was recommended, the person checked a few of the pick's answers, in a round of their own.
-    const spot = (asked: { id: string; prompt: string }[]) => asked.filter(question => question.prompt.includes("the model OpenMerit would recommend"));
-    assert.ok(spotChecked.some(questions => spot(questions).length > 0 && spot(questions).length <= 4), "a spot-check of the pick's answers");
-
-    // The task keeps every answer the person graded, across rounds; the accepted eval's cases still have theirs.
+    // The task keeps the grades. A later run asks nothing, searches every model on the accepted eval, and checks its judge against them.
     const rivet = createClient<Registry>({ endpoint: `http://127.0.0.1:${app.enginePort}`, token: "test-token" });
-    const accountActor = rivet.account.getOrCreate(["org_grade"]);
-    const kept = await accountActor.taskGrades(task!.id);
-    assert.ok(kept.length > 0 && kept.every(item => item.verdict === "good" || item.verdict === "bad"), JSON.stringify(kept).slice(0, 300));
-
-    // A grade the eval now disagrees with, on a written case: the next run a person starts writes that case again and asks only about it.
-    const disputed = kept.find(item => item.caseId.startsWith("written-"))!;
-    await accountActor.addTaskGrades({ taskId: task!.id, grades: [{ ...disputed, verdict: disputed.verdict === "good" ? "bad" : "good", note: "the queue should name the product area" }] });
+    const kept = await rivet.account.getOrCreate(["org_grade"]).taskGrades(task!.id);
+    assert.ok(kept.length >= 12 && kept.some(item => item.model === first!.model && item.verdict === "bad"), JSON.stringify(kept).slice(0, 300));
     const next = await agent.tool("openmerit_recommend", { bundle: bundle("graded classifier", false), environment: "acme/grade" });
-    assert.doesNotMatch(next.text, /Before it searches/);
-    const asked2: { id: string; detail: string }[][] = [];
-    const second = await untilDone(agent, String(next.data.job_id), undefined, questions => asked2.push(questions));
-    assert.equal(second.data.status, "done", second.text);
-    // The current model's example answer the person graded wrong in the first run is disputed too, but an example cannot be rewritten, so it stays out.
-    assert.match(second.text, new RegExp(`The eval grades \\d+ of the answers you graded differently from you: [^\\n]*${disputed.caseId} \\(${disputed.model.replace(/[.]/g, "\\.")}\\)[^\\n]*\\. This run writes that case of eval version 1 again`));
-    const trialQuestions = asked2[0] ?? [];
-    assert.ok(trialQuestions.length > 0 && trialQuestions.length <= 4, `${trialQuestions.length} questions after the rewrite`);
-    // Blind questions do not name the model, so each is matched to the grade the task stored for it: its case and text, from a model
-    // whose grade of that answer was not kept before the run. A kept answer asked again would match only a kept grade. The disputed case is written again and asked on purpose.
-    const sameAnswer = (item: { caseKey: string; model: string; output: string }) => `${item.caseKey}|${item.model}|${item.output}`;
-    const before = new Set(kept.map(sameAnswer)), after = await accountActor.taskGrades(task!.id);
-    const shows = (question: { detail: string }, item: { caseId: string; output: string }) => question.detail.includes(`case ${item.caseId},`) && new RegExp(`\\nAnswer:\\n${item.output.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\n|$)`).test(question.detail);
-    const askedAgain = trialQuestions.filter(question => !after.some(item => item.caseKey !== disputed.caseKey && shows(question, item) && !before.has(sameAnswer(item))) && after.some(item => item.caseKey !== disputed.caseKey && shows(question, item)));
-    assert.deepEqual(askedAgain.map(question => question.detail.split("\n")[0]), [], "kept answers are not asked again");
-    const later = (await agent.api<{ grading: { accepted: boolean; bar: string }; evalVersion: number }>(`/api/runs/${String(next.data.job_id)}`)).body;
-    assert.deepEqual([later.grading.accepted, later.grading.bar, later.evalVersion], [true, "criteria", 2]);
-    const rewrittenEval = (await agent.api<{ accepted: { version: number; cases: { id: string }[] } }>(`/api/tasks/${task!.id}/eval`)).body.accepted;
-    assert.equal(rewrittenEval.version, 2);
-    assert.ok(!rewrittenEval.cases.some(item => item.id === disputed.caseId), "the disputed case was written again under a new ID");
-    // Its disputed grade went with it, even when the rewrite asked the same input again and the person graded the new answer.
-    assert.ok(!(await accountActor.taskGrades(task!.id)).some(item => item.caseKey === disputed.caseKey && item.model === disputed.model && item.output === disputed.output && item.verdict !== disputed.verdict), "the disputed grade was retired");
+    assert.doesNotMatch(next.text, /It tries up to/);
+    const graded: unknown[] = [];
+    const second2 = await untilDone(agent, String(next.data.job_id), undefined, questions => graded.push(questions));
+    assert.equal(second2.data.status, "done", second2.text);
+    assert.deepEqual(graded, [], "a later run asks for no grades");
+    const later = (await agent.api<Report>(`/api/runs/${String(next.data.job_id)}`)).body;
+    assert.deepEqual([later.kind, later.search.finalists.length > 0, later.agreement?.total, later.evalVersion], [undefined, true, kept.length, 1]);
+    assert.ok(later.agreement!.falsePass > 0 && later.notices.some(notice => /^The eval grades \d+ of the \d+ answers you graded differently from you: /.test(notice)), JSON.stringify(later.notices));
   } finally { await stop(app); await models.close(); }
 });

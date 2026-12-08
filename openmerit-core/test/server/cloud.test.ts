@@ -177,6 +177,8 @@ test("a challenger the budget refuses ends the challengers, and the job still re
     // The customer's fine-tune is the only customer-paid model, and a challenger: the customer cap refuses it before anything is sent.
     await agent.api("/api/endpoints", { method: "POST", body: JSON.stringify({ kind: "openai-compatible", baseUrl: `${models.url}/v1`, apiKey: "sk-customer-capped-1234", allowedModels: ["acme/fine-tune-1"] }) });
     await agent.api("/api/guardrails", { method: "PUT", body: JSON.stringify({ level: "environment", id: "acme/capped", settings: { customerSpendCapUsd: 0.000001 } }) });
+    // A task's first run tries a few cheaper models (Try this model); its next run searches every model, challengers included.
+    await untilDone(agent, (await agent.tool("openmerit_recommend", { bundle: bundle("capped classifier", false), environment: "acme/capped" })).data.job_id as string);
     const started = await agent.tool("openmerit_recommend", { bundle: bundle("capped classifier", false), environment: "acme/capped" });
     const jobId = started.data.job_id as string;
     const done = await untilDone(agent, jobId);
@@ -379,6 +381,9 @@ test("when no measured model is cheaper per call than the current one, the job m
     await subscribe(app, "org_provisional");
     const agent = caller(app, "test:user_p:org_provisional:admin");
     const run = async (task: string, cheap: (model: string, provisional: string) => boolean) => {
+      // A task's first run tries a few cheaper models (Try this model); its next run searches every model and measures the provisional pick.
+      models.cost = null;
+      await untilDone(agent, (await agent.tool("openmerit_recommend", { bundle: bundle(task, false), environment: "acme/provisional" })).data.job_id as string);
       const started = await agent.tool("openmerit_recommend", { bundle: bundle(task, false), environment: "acme/provisional" });
       const jobId = started.data.job_id as string;
       const provisional = (started.data.provisional as { model: string }).model;

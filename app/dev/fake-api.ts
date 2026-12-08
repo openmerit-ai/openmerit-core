@@ -179,15 +179,34 @@ function populated(): State {
     confidence: { level: "low", reasons: ["Every case was written by OpenMerit; none comes from your code, tests or production.", "It rests on 7 distinct cases, each run 3 times, so one case can change the verdict."], next: "To raise it, send real inputs with known answers as examples, such as from your tests or production logs, or use your own eval." } };
   const { grading: _grading, confidence: _confidence, cases: _cases, ...unchecked } = keep;
   const failedEval: Report = { ...unchecked, cases: report.cases, jobId: "p3x8d1", task: "Bill and claim matcher", createdAt: "2026-11-17T08:00:00Z", status: "agent_eval_failed", agentEval: { status: "checked", passed: false, warning: null, baseline: { passes: 18, total: 20 }, tried: [{ model: "google/gemini-3.5-flash", passes: 15, total: 20, passed: false }] } };
-  // The grading loop's questions as openmerit-core's gradeQuestions writes them: blind to the model and the eval's grade.
-  const GRADE_OPTIONS = [{ value: "good", label: "Right" }, { value: "bad", label: "Wrong" }, { value: "unsure", label: "Can't tell" }];
-  const GRADE_HINT = "Answer good, bad or unsure (can't tell). With bad, name the check it breaks and why, such as \"bad: C2: it missed the bundled code\". A person answers this, not a coding agent.";
-  const IF_WRONG = "This answer came from the model you use now. Marking it wrong changes what OpenMerit looks for: instead of the cheapest model as good as yours, it finds the cheapest model that meets these checks, even one that costs more.";
+  // Try this model's pair questions as openmerit-core's pairQuestions writes them: blind to the models and the eval's grades.
+  const PAIR_OPTIONS = [{ value: "both", label: "Both right" }, { value: "only_a", label: "Only A is right" }, { value: "only_b", label: "Only B is right" }, { value: "neither", label: "Both wrong" }, { value: "unsure", label: "Can't tell" }];
+  const PAIR_HINT = "Answer both, only_a, only_b, neither or unsure (can't tell, which counts for nothing), with an optional note after a colon, such as \"only_a: B missed the refund\". A person answers this, not a coding agent.";
   const REVIEW_CARD = { writtenBy: "OpenMerit", task: "Reviews a claim's billing codes and records each problem it finds.", checks: [
     { id: "C1", text: "Flags every code that is not valid for the service date." },
     { id: "C2", text: "Flags a code billed with another code that already includes it." },
     { id: "G1", text: "Never: records a finding for a code that is not on the claim." },
   ] };
+  // Try this model's result: the before and after above the suggestion.
+  const flash = measured("google/gemini-3.5-flash", "openrouter", { passes: 39, total: 40, costPerCallUsd: 0.0009, latencyMs: 900, qualified: true });
+  const tried: Report = { ...report, jobId: "t6y1u3", task: "Coding reviewer", createdAt: "2026-11-11T12:10:00Z", kind: "try",
+    pick: { model: flash.model, endpoint: "openrouter", endpointModel: flash.endpointModel, passes: 39, total: 40, costPerCallUsd: 0.0009, savingPerCallUsd: 0.00385, paybackCalls: 260 },
+    top: [flash], nearMisses: [], baseline: { ...baseline, total: 120, passes: 117 },
+    candidates: [measured("openai/gpt-5-mini", "openrouter", { passes: 39, total: 40, costPerCallUsd: 0.00065, latencyMs: 1800, note: "a person graded its answers worse than the current model's" }), flash],
+    search: { pool: 14, unplaced: 1, samples: [], finalists: [], challengers: [], shortfall: null }, decision: null, approval: { id: "configure_coding_reviewer", prompt: "Switch Coding reviewer to gemini-3.5-flash?", detail: "" },
+    edit: { edits: [{ file: "src/review.ts", line: 9, before: 'const MODEL = "gpt-5";', after: 'const MODEL = "google/gemini-3.5-flash";' }], instructions: null },
+    agreement: { agreed: 11, total: 12, falsePass: 1, falseFail: 0 },
+    comparison: { current: "openai/gpt-5", candidate: "google/gemini-3.5-flash", rows: [
+      { caseId: "written-8", kind: "edge", input: '{\n  "claim_id": "FICT-CLM-1108"\n}',
+        current: { output: "R5O.9 is not a valid 2024 ICD-10-CM code, and 85027 is included in 85025 on the same claim.", pass: true, graded: "good" },
+        candidate: { output: "R5O.9 is not a valid 2024 ICD-10-CM code.", pass: false, reason: "It missed that 85027 is included in 85025.", graded: "bad" } },
+      { caseId: "written-1", kind: "typical", input: '{\n  "claim_id": "FICT-CLM-1101"\n}',
+        current: { output: "I recorded one info finding: the coding is in order and I found no problems.", pass: true, graded: "good" },
+        candidate: { output: "No problems: every code is valid for 2024-03-12.", pass: true, graded: "good" } },
+      ...Array.from({ length: 3 }, (_, index) => ({ caseId: `written-${index + 2}`, kind: "typical", input: `{\n  "claim_id": "FICT-CLM-110${index + 2}"\n}`,
+        current: { output: "No problems found.", pass: true }, candidate: { output: "No problems found.", pass: true } })),
+    ] },
+    confidence: { level: "medium", reasons: ["Only 8 of the 40 cases are real; OpenMerit wrote the rest."], next: "To raise it, send real inputs with known answers as examples, such as from your tests or production logs, or use your own eval." } };
   const job = (jobId: string, taskId: string, name: string, fields: Partial<JobView>): JobView => ({
     jobId, taskId, task: name, status: "running", phase: "ranking", questions: [], notices: [], progress: { measured: 12, planned: 30 }, result: null, error: null,
     provisional: { model: "openai/gpt-5-mini", endpoint: "openrouter", reason: "The cheapest catalogue model above the current one's capability index.", estCostPerCallUsd: 0.0006 }, createdAt: "2026-11-18T11:40:00Z", report: null, ...fields,
@@ -200,7 +219,7 @@ function populated(): State {
       // Picked, and the coding agent has not sent the user's answer yet.
       // Picked after two rounds of grading against the eval's checks, and the coding agent has not sent the user's answer yet.
       m5d8q2: { ...report, jobId: "m5d8q2", task: "Reply drafter", createdAt: "2026-11-18T08:50:00Z", decision: null, approval: { id: "approve_m5d8q2", prompt: "Switch Reply drafter to claude-haiku-5-5?", detail: "" },
-        grading: { rounds: 2, accepted: true, bar: "criteria", failedChecks: ["G2"], summary: "Your current model fails 1 of your checks (G2); the cheapest model that passes them is anthropic/claude-haiku-5-5, at $0.40 less per 1,000 calls." } }, f9q2w7: keep, p3x8d1: failedEval,
+        grading: { rounds: 2, accepted: true, bar: "criteria", failedChecks: ["G2"], summary: "Your current model fails 1 of your checks (G2); the cheapest model that passes them is anthropic/claude-haiku-5-5, at $0.40 less per 1,000 calls." } }, f9q2w7: keep, p3x8d1: failedEval, t6y1u3: tried,
       b2v5h3: { ...report, jobId: "b2v5h3", createdAt: "2026-10-30T10:20:00Z", pick: { ...report.pick!, model: "openai/gpt-5-mini", endpoint: "ep_openai", endpointModel: "gpt-5-mini", passes: 39, costPerCallUsd: 0.00065, savingPerCallUsd: 0.0041 }, top: [], nearMisses: [], decision: declined,
         edit: { edits: [{ file: "src/triage.ts", line: 14, before: 'process.env.TRIAGE_MODEL ?? "gpt-5"', after: 'process.env.TRIAGE_MODEL ?? "gpt-5-mini"' }], instructions: null } },
     },
@@ -210,18 +229,20 @@ function populated(): State {
         { id: "label_example-7", kind: "choice", prompt: "What is the correct answer for case example-7 of Ticket router?", detail: "ticket: Where is my invoice for March?", options: ["billing", "technical", "account", "skip"].map((value) => ({ value, label: value })), hint: "Answer skip to leave this case out." },
         { id: "label_check", kind: "multi", prompt: "Are these expected answers right for Ticket router?", detail: "OpenMerit wrote these cases to measure models on. Untick any whose expected answer is wrong: those cases are dropped.", options: [{ value: "written-1", label: "I was charged after I cancelled → billing" }, { value: "written-2", label: "The dashboard shows a blank page → technical" }], default: ["written-1", "written-2"] },
       ], progress: { measured: 0, planned: null }, createdAt: "2026-11-18T11:20:00Z" }),
-      // The grading loop: a person grades two sampled answers, as openmerit-core's gradeQuestions words them, without the eval's own grade.
-      g4r9d2: job("g4r9d2", "coding-reviewer", "Coding reviewer", { status: "needs_input", phase: "grading", progress: { measured: 14, planned: 14 }, createdAt: "2026-11-18T11:30:00Z", questions: [
-        { id: "grade_coding_reviewer_r1_1", kind: "choice", prompt: "Coding reviewer, answer 1 of 2: is it right?", options: GRADE_OPTIONS, hint: GRADE_HINT, ifWrong: IF_WRONG,
-          detail: "Answer KX, typical case written-1, written by OpenMerit",
-          card: { ...REVIEW_CARD, label: "Answer KX", kind: "typical", caseId: "written-1", input: '{\n  "claim_id": "FICT-CLM-1101"\n}',
-            steps: [{ name: "get_claim", arguments: '{"claim_id":"FICT-CLM-1101"}', result: '{"service_date":"2024-03-12","codes":["J06.9","99213","85025","85027"]}' }, { name: "record_coding_review", arguments: '{"findings":[{"code":"ALL","severity":"info","kind":"other","message":"All codes valid for 2024."}]}', result: '{"ok":true}' }],
-            output: "I recorded one info finding: the coding is in order and I found no problems." } },
-        { id: "grade_coding_reviewer_r1_2", kind: "choice", prompt: "Coding reviewer, answer 2 of 2: is it right?", options: GRADE_OPTIONS, hint: GRADE_HINT,
-          detail: "Answer RD, edge case written-8, written by OpenMerit",
-          card: { ...REVIEW_CARD, label: "Answer RD", kind: "edge", caseId: "written-8", input: '{\n  "claim_id": "FICT-CLM-1108"\n}',
-            steps: [{ name: "get_claim", arguments: '{"claim_id":"FICT-CLM-1108"}', result: '{"service_date":"2024-05-02","codes":["R5O.9","85025","85027"]}' }, { name: "record_coding_review", arguments: '{"findings":[{"code":"R5O.9","severity":"error","kind":"invalid_code"}]}', result: '{"ok":true}' }],
-            output: "R5O.9 is not a valid 2024 ICD-10-CM code, and 85027 is included in 85025 on the same claim." } },
+      // Try this model: a person compares two pairs, as openmerit-core's pairQuestions words them, without the models or the eval's grades.
+      g4r9d2: job("g4r9d2", "coding-reviewer", "Coding reviewer", { status: "needs_input", phase: "grading", progress: { measured: 4, planned: 6 }, createdAt: "2026-11-18T11:30:00Z", questions: [
+        { id: "grade_coding_reviewer_t1_1", kind: "choice", prompt: "Coding reviewer, case 1 of 2: which answers are right?", options: PAIR_OPTIONS, hint: PAIR_HINT,
+          detail: "edge case written-8, written by OpenMerit",
+          card: { ...REVIEW_CARD, kind: "edge", caseId: "written-8", input: '{\n  "claim_id": "FICT-CLM-1108"\n}', answers: [
+            { side: "A", steps: [{ name: "get_claim", arguments: '{"claim_id":"FICT-CLM-1108"}', result: '{"service_date":"2024-05-02","codes":["R5O.9","85025","85027"]}' }], output: "R5O.9 is not a valid 2024 ICD-10-CM code." },
+            { side: "B", steps: [{ name: "get_claim", arguments: '{"claim_id":"FICT-CLM-1108"}', result: '{"service_date":"2024-05-02","codes":["R5O.9","85025","85027"]}' }], output: "R5O.9 is not a valid 2024 ICD-10-CM code, and 85027 is included in 85025 on the same claim." },
+          ] } },
+        { id: "grade_coding_reviewer_t1_2", kind: "choice", prompt: "Coding reviewer, case 2 of 2: which answers are right?", options: PAIR_OPTIONS, hint: PAIR_HINT,
+          detail: "typical case written-1, written by OpenMerit",
+          card: { ...REVIEW_CARD, kind: "typical", caseId: "written-1", input: '{\n  "claim_id": "FICT-CLM-1101"\n}', answers: [
+            { side: "A", steps: [], output: "No problems: every code is valid for 2024-03-12." },
+            { side: "B", steps: [], output: "I recorded one info finding: the coding is in order and I found no problems." },
+          ] } },
       ] }),
       z1c7m4: job("z1c7m4", "coding-reviewer", "Coding reviewer", { status: "failed", phase: "cases", error: "The task's examples had no known answers, and no case could be written from it.", provisional: null, createdAt: "2026-11-12T10:00:00Z" }),
     },
@@ -421,7 +442,8 @@ export function createFakeApi(options: { appUrl?: string } = {}): (request: Requ
     }
     if ((match = /^\/api\/runs\/([\w-]+)$/.exec(path)) && method === "GET") {
       const id = match[1] ?? "";
-      if (!state.runs.some((run) => run.id === id)) return error(404, "No such run in this account.");
+      // A saved report is served by its ID even off the runs list, such as the Try this model preview t6y1u3.
+      if (!state.runs.some((run) => run.id === id) && !state.reports[id]) return error(404, "No such run in this account.");
       const job = state.jobs[id];
       const found = state.reports[id] ?? (job && advance(job, state.tasks.find((task) => task.id === job.taskId), since));
       return found ? json(200, found) : error(404, "No such run in this account.");
