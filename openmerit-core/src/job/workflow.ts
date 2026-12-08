@@ -1216,3 +1216,15 @@ async function finish<S extends JobStepContext>(s: S, host: JobHost<S>, jobId: s
 }
 
 const TERMINAL: ReadonlySet<JobStatus> = new Set(["done", "stopped", "failed"]);
+
+/**
+ * Ends a job whose recorded steps this version of the job cannot replay, as when a deploy changed the steps of a job in
+ * flight: the host calls it outside the workflow, which can take no further step. A later wake that diverges again changes nothing.
+ */
+export async function failDiverged<S extends JobStepContext>(s: S, host: JobHost<S>, jobId: string): Promise<void> {
+  if (TERMINAL.has(s.state.status)) return;
+  const notice = "OpenMerit cannot resume this job, as when a deploy changes its steps while it runs. Nothing is charged for it; call openmerit_recommend again to rerun it.";
+  // A wake whose writes failed tried before: its fix is already there.
+  if (!s.state.fixes?.some(fix => fix.notice === notice)) s.state.fixes = [...(s.state.fixes ?? []), { kind: "rerun", notice }];
+  await finish(s, host, jobId, "failed", null, notice, notice);
+}
