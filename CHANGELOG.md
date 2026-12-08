@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Every verdict says how much to trust it.** A result that recommends a switch or keeps the current model now carries a confidence, High, Medium or Low, with the reasons that limit it and the step that would raise it most: cases OpenMerit wrote rather than real ones, fewer than 20 distinct cases, a judge or written answers no person has checked, or, measured against your checks, a case the current model failed in every run that no person graded wrong. `openmerit_result` tells the coding agent to pass it on, and the report and its web page show it. A coding agent had to judge this alone: one ended a run with "how much to trust it: not much", since it rested on 7 cases OpenMerit wrote.
+- A run whose current model you graded wrong, where no model met the eval's checks, no longer says "Keep" the current model: it says no model OpenMerit tried meets your checks, the current model included, so there is nothing to switch to.
+
 ## 0.6.1 — 2026-12-04
 
 - `openmerit help` is one screen: commands grouped under Get started, Tasks and jobs, Server and Other, one line each, with headings and command names in bold on a terminal (plain when piped or under `NO_COLOR`). `setup`, `connect`, `login`, `logout`, `whoami`, `server` and `mcp` now have their own `--help` with their flags, and `openmerit help <command>` prints any command's help instead of the full list.

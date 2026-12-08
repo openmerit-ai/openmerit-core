@@ -33,6 +33,8 @@ function title(data: Data): string {
   if (!isLive(data) && notRun(data)) return `${data.task}: the run did not finish`;
   if (isLive(data)) return data.status === "failed" ? `${data.task}: the run did not finish` : data.status === "stopped" ? `${data.task}: stopped` : data.status === "needs_input" ? `${data.task}: needs input` : `${data.task}: evaluating`;
   if (data.status === "picked" && data.pick) return `${data.task}: switch to ${modelName(data.pick.model)}`;
+  // Against the criteria, a current model that misses them too is not endorsed: nothing met them.
+  if (data.status === "keep_current" && data.grading?.bar === "criteria" && data.grading.failedChecks.length) return `${data.task}: no model meets your checks`;
   if (data.status === "keep_current" && data.baseline) return `${data.task}: keep ${modelName(data.baseline.model)}`;
   return `${data.task}: no switch`;
 }
@@ -203,6 +205,19 @@ function pickCard(report: Report): Html {
       </div>`;
 }
 
+// How far the verdict can be trusted, and what limits it; older reports and runs without a verdict have none.
+function confidence(report: Report): Html {
+  const found = report.confidence;
+  if (!found) return html``;
+  const pill = { high: "good", medium: "warn", low: "bad" }[found.level], label = { high: "High", medium: "Medium", low: "Low" }[found.level];
+  return html`<section aria-labelledby="confidence">
+      <h2 id="confidence">How Much to Trust It</h2>
+      <div class="card"><p><span class="pill ${pill}">${label} confidence</span></p>
+        ${found.reasons.length ? found.reasons.map((reason) => html`<p class="note">${prose(reason)}</p>`) : html`<p class="note">It rests on real cases, graded by your own eval, expected answers or a judge a person checked.</p>`}
+        ${found.next ? html`<p style="margin-top: 10px">${found.next}</p>` : ""}</div>
+    </section>`;
+}
+
 // The button that fixes a notice: rerun, raise the budget and rerun, open the page that fixes it, or copy
 // what the coding agent should do, for the fixes only it can make. data-fix is the fix's index.
 function fixButton(fix: Fix, index: number): Html {
@@ -263,6 +278,7 @@ function report(data: Report, admin: boolean): Html {
   return html`<div class="eyebrow"><a href="/">Runs</a><span>›</span><span>${data.jobId}</span><span>Measured ${date(data.createdAt)}</span></div>
     <h1 class="title">${title(data)}</h1>
     <div class="pick">${pickCard(data)}${change(data)}</div>
+    ${confidence(data)}
 
     ${models.length ? html`<section aria-labelledby="compare">
       <h2 id="compare">Models Compared</h2>

@@ -6,7 +6,7 @@ import { capture } from "./analytics.ts";
 import { NO_ORGANIZATION, type Auth, type AuthResult, type Identity } from "./auth.ts";
 import { confirmUrl, type Config } from "./config.ts";
 import type { Answers, JobView } from "./actors/job.ts";
-import { explain, nearMissLine, paybackLine, reasonFor, type Fix, type JobResult } from "../job/report.ts";
+import { confidenceLine, explain, nearMissLine, paybackLine, reasonFor, type Fix, type JobResult } from "../job/report.ts";
 import type { AppClient } from "./registry.ts";
 import type { TaskBundle } from "../ranking/index.ts";
 import { bundleProblem, DEFAULT_ENVIRONMENT, redactBundle, rerunJob, runTask, startJob, taskIdFor } from "./start.ts";
@@ -54,6 +54,8 @@ export function describeJob(view: JobView, appUrl: string, decision: Decision | 
   const misses = result && nearMissLine(result);
   if (misses) lines.push(misses);
   if (result?.basedOn?.length) lines.push(`Based on: ${result.basedOn.join(" ")}`);
+  const confidence = confidenceLine(result?.confidence);
+  if (confidence) lines.push(`${confidence} Tell the user this confidence and its reasons with the verdict.`);
   if (result) lines.push(`Report: ${result.reportUrl} (for the user; call openmerit_report with job_id "${view.jobId}" for the whole report, every case's reason included)`);
   else if (view.status === "running" || view.status === "queued") lines.push(`Provisional pick while it runs: ${view.provisional!.model}. ${view.provisional!.reason} Measured ${view.progress.measured}${view.progress.planned ? ` of about ${view.progress.planned}` : ""} candidate runs so far (updated ${view.updatedAt}); call openmerit_result again later.`);
   // A result's notices include the job's and those of its last stages, such as challengers left out.
@@ -101,6 +103,7 @@ function resultData(result: JobResult): Json {
     top,
     nearMisses: nearMisses.map(item => ({ model: item.model, endpoint: item.endpoint, passes: item.passes, total: item.total, costPerCallUsd: item.costPerCallUsd, cheaperThanCurrent: item.cheaperThanCurrent })),
     reportUrl: result.reportUrl, edit: result.edit, spend: result.spend, fixes: result.fixes ?? [], basedOn: result.basedOn ?? [], approval: result.approval ?? null,
+    confidence: result.confidence ?? null,
   };
 }
 const perCall = (value: number | null) => (value === null ? "unknown cost" : `$${value.toFixed(5)}`);

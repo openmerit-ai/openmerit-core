@@ -28,7 +28,7 @@ import type { GeneratedEval } from "../eval/generated.ts";
 import type { Harness } from "../harness/harness.ts";
 import { advanceLoop, answerKey, completeHarness, disagrees, recheckQuestions, type GradeQuestion, criteriaOf, disputedCases, feedbackOf, gradeQuestions, LATER_PER_MODEL, MAX_ROUNDS, pickSamples, readGrade, reviseEval, SAMPLES_PER_MODEL, startLoop, type CaseAnswer, type LoopState, type Sample, type SampleGrade } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
-import { paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
+import { confidenceOf, paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
 
 /** The words a refusal for the job's own budget contains, which the fix for it looks for. */
 export const JOB_BUDGET = "budget for this job";
@@ -1317,6 +1317,25 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           const spent = await account.spent({ jobId });
           const index = catalogueIndex(await host.catalogue(s));
           const jobStatus: JobResult["status"] = chosen ? "picked" : agentEval && switches.length ? "agent_eval_failed" : !pool.ranked.length && !pool.unplaced.length ? "no_candidates" : "keep_current";
+          const evidence = mergeEvidence(bundle.task, bundle.current.model, [agentBundle({ bundle, baselineEndpoint: pool.baseline!.endpoint, find: index.find }).evidence(), caseEvidence(bundle, usable), ...(command ? [evalEvidence({ command: redact(command.command) })] : [])]);
+          const chosenEvidence = strongest(evidence);
+          // The task's kept grades, from this run and earlier ones, keyed by case content: a person graded on the eval's cases, and
+          // against the criteria, a case the current model failed is confirmed when a person graded its answer wrong; any other may be a wrong expected answer or check.
+          const kept = command ? [] : await account.taskGrades(taskId);
+          const measured = usable.filter(item => evaluated.items.includes(item.id) && !evaluated.ungradable.includes(item.id));
+          const keys = new Set(measured.map(item => caseKey(item.input)));
+          const confirmed = new Set(kept.filter(item => item.verdict === "bad" && item.model === current.model).map(item => item.caseKey));
+          // Failed in every settled run of the current model, as a wrong expected answer or check fails: one flaky miss is not one. Errored calls were retried before this.
+          const failed = measured.map(item => item.id).filter(id => evaluated.baseline.runs.length > 0 && evaluated.baseline.runs.every(run => run.items[id] === false));
+          const confidence = confidenceOf({
+            status: jobStatus, cases: evaluated.evidence.items, repeats,
+            // The customer's eval command runs its own items, which are real.
+            realCases: command ? evaluated.evidence.items : measured.filter(item => item.origin !== "written").length,
+            grader: chosenEvidence.grader?.value.kind ?? null,
+            // Without grading in this run, only a saved eval's kept grades count: its regrade step already settled the disputed ones.
+            checkedByPerson: grade ? loop.status === "accepted" : written.version !== null && kept.some(item => keys.has(item.caseKey)),
+            unconfirmedFailures: loop.bar === "criteria" ? failed.filter(id => !confirmed.has(caseKeyOf(id) ?? "")) : [],
+          });
           const report: JobResult = {
             failedCases: failedOf(), baselineByKind: evaluated.baseline.byKind, invalidCases: invalid,
             status: jobStatus, top, nearMisses, baseline, candidates,
@@ -1324,8 +1343,8 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             search: { pool: pool.ranked.length, unplaced: pool.unplaced.length, samples: result.samples, finalists: result.finalists, challengers: challenging.map(item => item.model), shortfall: result.searchShortfall },
             agentEval, edit: chosen ? proposeEdit(bundle, optionOf(chosen), pool.baseline!.endpoint, index.find) : { edits: [], instructions: null },
             // The quality rule over the bundle's evidence, and the approval question both hosts ask.
-            basedOn: [...basedOn(strongest(mergeEvidence(bundle.task, bundle.current.model, [agentBundle({ bundle, baselineEndpoint: pool.baseline!.endpoint, find: index.find }).evidence(), caseEvidence(bundle, usable), ...(command ? [evalEvidence({ command: redact(command.command) })] : [])]))), ...[checksBasedOn(bundle)].filter((line): line is string => line !== null)],
-            approval: chosen ? approvalQuestion(bundle.task, bundle.current.model, chosen) : null,
+            basedOn: [...basedOn(chosenEvidence), ...[checksBasedOn(bundle)].filter((line): line is string => line !== null)],
+            approval: chosen ? approvalQuestion(bundle.task, bundle.current.model, chosen) : null, confidence,
             spend: { openmeritUsd: spent.openmeritUsd, customerUsd: spent.customerUsd }, guardrails, notices: [...s.state.notices, ...notices], fixes: [...(s.state.fixes ?? []), ...fixes],
             reportUrl: `${host.settings().config.appUrl}/r/${jobId}/`, catalogueVersion: models.catalogueVersion, cases: counts, ...(evalVersion === null ? {} : { evalVersion }),
             ...(grade || acceptedBar === "criteria" ? { grading: { rounds: grade ? loop.round : 0, accepted: grade ? loop.status === "accepted" : true, bar: loop.bar, failedChecks: result.failedChecks ?? [], summary: result.summary ?? null, barSet: loop.barSet ?? null } } : {}),

@@ -157,6 +157,8 @@ export interface JobResult {
   cases: { total: number; fromExamples: number; written: number };
   // The evidence each decision used, such as "Grader: the expected labels of your examples, from agent-bundle". Absent from older reports.
   basedOn?: string[];
+  // How far the verdict can be trusted: what limits it, worst first, and the step that would raise it. Null without a verdict; absent from older reports.
+  confidence?: { level: "high" | "medium" | "low"; reasons: string[]; next: string | null } | null;
 }
 
 // What the user decided about a result's change, as their coding agent sent it with openmerit_answer:
