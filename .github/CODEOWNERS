@@ -1,0 +1,4 @@
+# TEST ONLY (ruleset-test branch)
+/.github/ @psbots
+/AGENTS.md @psbots
+/openmerit-core/src/server/billing.ts @psbots
