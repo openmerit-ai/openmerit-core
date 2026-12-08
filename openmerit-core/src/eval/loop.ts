@@ -35,7 +35,8 @@ export interface Sample {
   role: "current" | "trial" | "candidate";
   input: string;
   output: string;
-  toolCalls: { name: string; arguments: string }[];
+  /** Each tool call, with what the tool returned when the run kept it, so a person sees what the model saw. */
+  toolCalls: { name: string; arguments: string; result?: string }[];
   pass: boolean;
   /** The spec's checks (C…, G…, S…) it failed, when the grader named them. */
   failedChecks: string[];
@@ -199,7 +200,7 @@ export function pickSamples(models: readonly { model: string; role: Sample["role
   for (const { model, role, answers } of models) {
     const all = answers.map((answer): Sample => ({
       id: `${role}:${answer.caseId}`, caseId: answer.caseId, kind: answer.kind, model, role, input: text(answer.input), output: text(answer.output),
-      toolCalls: answer.toolCalls.map(call => ({ name: call.name, arguments: text(call.arguments, 1000) })), pass: answer.pass, failedChecks: answer.failedChecks,
+      toolCalls: answer.toolCalls.map(call => ({ name: call.name, arguments: text(call.arguments, 1000), ...(call.result === undefined ? {} : { result: text(call.result, 1500) }) })), pass: answer.pass, failedChecks: answer.failedChecks,
       ...(answer.reason ? { reason: redact(answer.reason) } : {}),
     })).filter(sample => !options.skip?.(sample));
     const first = options.first ? choose(all.filter(options.first), perModel) : [];
@@ -221,63 +222,126 @@ export function answerKey(answer: Pick<Sample, "output" | "toolCalls">): string 
 
 /** Rounds of the grading loop one run takes before it stops asking for grades. */
 export const MAX_ROUNDS = 3;
-export const GRADE_HINT = "or bad: <why> to add a note. A person answers this, not a coding agent.";
+export const GRADE_HINT = "Answer good, bad or unsure (can't tell). With bad, name the check it breaks and why, such as \"bad: C2: it missed the bundled code\". A person answers this, not a coding agent.";
 
-/** A grade question, in the shape both hosts' questions take. */
-export interface GradeQuestion { id: string; kind: "choice"; prompt: string; detail: string; options: { value: "good" | "bad"; label: string }[]; hint: string }
+/**
+ * What a person needs to grade one answer, for an app to lay out: the task, what the model saw and did, its answer,
+ * and what a right answer must do. The model is left out, so the person judges the answer, not who gave it.
+ */
+export interface GradeCard {
+  /** A short label that does not say which model answered, such as "Answer KX". */
+  label: string;
+  /** typical, edge, guardrail or example, and who wrote the case. */
+  kind: string; caseId: string; writtenBy: "OpenMerit" | "your coding agent" | "a recording";
+  task: string;
+  input: string;
+  steps: { name: string; arguments: string; result?: string }[];
+  output: string;
+  /** The task's criteria (C…) and guardrails (G…), as the judge checks them. */
+  checks: { id: string; text: string }[];
+}
+
+/** A grade question, in the shape both hosts' questions take. `ifWrong`, on the current model's answers while it is the bar, is what a Wrong grade changes: tell the person after they grade, never before. */
+export interface GradeQuestion {
+  id: string; kind: "choice"; prompt: string; detail: string; options: { value: "good" | "bad" | "unsure"; label: string }[]; hint: string;
+  card: GradeCard; ifWrong?: string;
+  /** On a recheck: the person's blind grade and the eval's verdict and reason, which the question asks them to weigh. */
+  recheck?: { youSaid: string; evalSays: string };
+}
 
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "task";
 
-/**
- * One question per sample of a round: the answer with its input and tool calls. The eval's own grade is left out, so
- * the person judges the answer itself; the loop compares their grade with the eval's to find where the eval is wrong.
- */
-export function gradeQuestions(task: string, loop: LoopState): GradeQuestion[] {
-  const samples = loop.artifact!.samples;
-  return samples.map((sample, index) => ({
-    // The round is in the ID: one advance can grade a round, measure the next and ask again, with the same answers.
-    id: `grade_${slug(task)}_r${loop.round}_${index + 1}`, kind: "choice", prompt: `${task}, answer ${index + 1} of ${samples.length}: is this answer right?`,
-    detail: describeSample(sample, loop.round).join("\n"),
-    options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }],
-    hint: GRADE_HINT,
-  }));
+/** What marking the current model's answer wrong changes, said once the person has graded it. */
+export const IF_WRONG = "This answer came from the model you use now. Marking it wrong changes what OpenMerit looks for: instead of the cheapest model as good as yours, it finds the cheapest model that meets these checks, even one that costs more.";
+
+const OPTIONS: GradeQuestion["options"] = [{ value: "good", label: "Right" }, { value: "bad", label: "Wrong" }, { value: "unsure", label: "Can't tell" }];
+
+/** Two letters from the sample's ID: the same in a round and its recheck, and saying nothing about the model. */
+const labelOf = (sample: Pick<Sample, "id">) => {
+  let hash = 2166136261;
+  for (const char of sample.id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ", value = hash >>> 0;
+  return `Answer ${letters[value % letters.length]}${letters[Math.floor(value / letters.length) % letters.length]}`;
+};
+
+/** The task's checks as the judge numbers them (graders.ts `checksFor`): criteria C1…, then guardrails G1…. */
+export const checksOf = (bundle: Pick<TaskBundle, "criteria" | "guardrails">) => [
+  ...(bundle.criteria ?? []).map((text, index) => ({ id: `C${index + 1}`, text })),
+  ...(bundle.guardrails ?? []).map((text, index) => ({ id: `G${index + 1}`, text: /^never\b/i.test(text.trim()) ? text : `Never: ${text}` })),
+];
+
+export function gradeCard(bundle: Pick<TaskBundle, "task" | "description" | "criteria" | "guardrails">, sample: Sample): GradeCard {
+  const writtenBy = sample.kind === "example" ? "your coding agent" : sample.kind === "trace" ? "a recording" : "OpenMerit";
+  return {
+    label: labelOf(sample), kind: sample.kind, caseId: sample.caseId, writtenBy, task: bundle.description?.trim() || bundle.task,
+    input: sample.input, steps: sample.toolCalls, output: sample.output, checks: checksOf(bundle),
+  };
 }
 
-const describeSample = (sample: Sample, round: number) => [
-  `${sample.model} (${sample.role === "current" ? "your current model" : sample.role === "trial" ? "a cheaper model" : "a candidate"}), ${sample.kind} case ${sample.caseId}${round > 1 ? `, round ${round}` : ""}`,
-  `Input:\n${sample.input}`,
-  `Answer:\n${sample.output || "(no text)"}`,
-  ...(sample.toolCalls.length ? [`Tool calls: ${sample.toolCalls.map(call => `${call.name}(${call.arguments})`).join("; ")}`] : []),
+/** The card as text, for a coding agent to show: the header, the task, what the model saw and did, its answer and the checks. */
+const cardLines = (card: GradeCard, round: number) => [
+  `${card.label}, ${card.kind} case ${card.caseId}, written by ${card.writtenBy}${round > 1 ? `, round ${round}` : ""}`,
+  `Task: ${card.task}`,
+  `Input:\n${card.input}`,
+  ...(card.steps.length ? [`What it did:\n${card.steps.map((step, index) => `${index + 1}. Called ${step.name}(${step.arguments})${step.result === undefined ? "" : `, which returned: ${step.result}`}`).join("\n")}`] : []),
+  `Answer:\n${card.output || "(no text)"}`,
+  ...(card.checks.length ? [`A right answer must:\n${card.checks.map(check => `${check.id}. ${check.text}`).join("\n")}`] : []),
 ];
+
+/**
+ * One question per sample of a round. The eval's own grade and the model are left out, so the person judges the answer
+ * itself; the loop compares their grade with the eval's to find where the eval is wrong. `spotCheck` asks about the
+ * model OpenMerit would recommend, before it does.
+ */
+export function gradeQuestions(bundle: Pick<TaskBundle, "task" | "description" | "criteria" | "guardrails">, loop: LoopState, spotCheck = false): GradeQuestion[] {
+  const samples = loop.artifact!.samples;
+  return samples.map((sample, index) => {
+    const card = gradeCard(bundle, sample);
+    return {
+      // The round is in the ID: one advance can grade a round, measure the next and ask again, with the same answers.
+      id: `grade_${slug(bundle.task)}_r${loop.round}_${index + 1}`, kind: "choice",
+      prompt: spotCheck ? `${bundle.task}, the model OpenMerit would recommend, answer ${index + 1} of ${samples.length}: is it right?` : `${bundle.task}, answer ${index + 1} of ${samples.length}: is it right?`,
+      detail: cardLines(card, loop.round).join("\n"), options: OPTIONS, hint: GRADE_HINT, card,
+      ...(sample.role === "current" && loop.bar === "current" ? { ifWrong: IF_WRONG } : {}),
+    };
+  });
+}
 
 /**
  * One question per answer a person and the eval disagree on, asked once after the blind grades: the answer again, with
  * the person's grade and the eval's verdict and reason. Their answer is final: one that now agrees with the eval settles
  * the answer, and one that still disagrees has the eval written again, as before.
  */
-export function recheckQuestions(task: string, round: number, items: readonly { sample: Sample; grade: Pick<SampleGrade, "verdict" | "note"> }[]): GradeQuestion[] {
-  return items.map(({ sample, grade }, index) => ({
-    id: `grade_${slug(task)}_r${round}_check_${index + 1}`, kind: "choice",
-    prompt: `${task}, answer ${index + 1} of ${items.length} where the eval disagrees with your grade: is this answer right?`,
-    // The verdicts come before the input and answer, which can be long: an app that clips the detail still shows why it is asked.
-    detail: [
-      describeSample(sample, round)[0]!,
-      `You said: ${grade.verdict === "good" ? "Right answer" : "Wrong answer"}${grade.note ? ` (${grade.note})` : ""}.`,
-      `The eval says: ${sample.pass ? "Right answer" : `Wrong answer${sample.reason ? `. ${sample.reason}` : ""}`}`,
-      ...describeSample(sample, round).slice(1),
-    ].join("\n"),
-    options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }],
-    hint: `Keep your grade, or change it if the eval's reason is right. ${GRADE_HINT}`,
-  }));
+export function recheckQuestions(bundle: Pick<TaskBundle, "task" | "description" | "criteria" | "guardrails">, round: number, items: readonly { sample: Sample; grade: Pick<SampleGrade, "verdict" | "note"> }[]): GradeQuestion[] {
+  return items.map(({ sample, grade }, index) => {
+    const card = gradeCard(bundle, sample), lines = cardLines(card, round);
+    const recheck = {
+      youSaid: `${grade.verdict === "good" ? "Right answer" : "Wrong answer"}${grade.note ? ` (${grade.note})` : ""}.`,
+      evalSays: sample.pass ? "Right answer" : `Wrong answer${sample.reason ? `. ${sample.reason}` : ""}`,
+    };
+    return {
+      id: `grade_${slug(bundle.task)}_r${round}_check_${index + 1}`, kind: "choice",
+      prompt: `${bundle.task}, answer ${index + 1} of ${items.length} where the eval disagrees with your grade: is it right?`,
+      // The verdicts come before the input and answer, which can be long: an app that clips the detail still shows why it is asked.
+      detail: [
+        lines[0]!,
+        `You said: ${recheck.youSaid}`,
+        `The eval says: ${recheck.evalSays}`,
+        ...lines.slice(1),
+      ].join("\n"),
+      options: OPTIONS.filter(option => option.value !== "unsure"), card, recheck,
+      hint: "Keep your grade, or change it if the eval's reason is right: answer good or bad, with the check it breaks and why after a colon, such as \"bad: C2: <why>\". A person answers this, not a coding agent.",
+    };
+  });
 }
 
-/** A grade from an answer: good or bad, or either with a note after a colon. */
-export function readGrade(answer: unknown): Omit<SampleGrade, "sampleId"> | null {
+/** A grade from an answer: good or bad, or either with a note after a colon; or unsure, when the person cannot tell, which counts for nothing. */
+export function readGrade(answer: unknown): Omit<SampleGrade, "sampleId"> | { verdict: "unsure"; note?: string } | null {
   if (typeof answer !== "string") return null;
-  const match = /^\s*(good|bad|right(?: answer)?|wrong(?: answer)?|looks good|doesn'?t look right)\s*(?::\s*([\s\S]*))?$/i.exec(answer);
+  const match = /^\s*(good|bad|right(?: answer)?|wrong(?: answer)?|looks good|doesn'?t look right|unsure|can'?t tell|skip)\s*(?::\s*([\s\S]*))?$/i.exec(answer);
   if (!match) return null;
-  const note = match[2]?.trim();
-  return { verdict: /^(good|right(?: answer)?|looks good)$/i.test(match[1]!) ? "good" : "bad", ...(note ? { note: note.slice(0, 2000) } : {}) };
+  const note = match[2]?.trim(), verdict = /^(good|right(?: answer)?|looks good)$/i.test(match[1]!) ? "good" : /^(unsure|can'?t tell|skip)$/i.test(match[1]!) ? "unsure" : "bad";
+  return { verdict, ...(note ? { note: note.slice(0, 2000) } : {}) };
 }
 
 /** What a round's grades say about the eval, for the reviser and the case writer: each disagreement, with the person's note. */
@@ -314,14 +378,14 @@ export const disputedCases = (artifact: RunArtifact, grades: readonly SampleGrad
  */
 export async function reviseEval(value: GeneratedEval, feedback: string, harness: Harness, signal?: AbortSignal, disputed?: readonly string[]): Promise<GeneratedEval> {
   const { bundle } = value;
-  const list = (items: readonly string[] | undefined) => (items ?? []).map((item, index) => `${index + 1}. ${item}`).join("\n") || "(none)";
+  const list = (items: readonly string[] | undefined, prefix: string) => (items ?? []).map((item, index) => `${prefix}${index + 1}. ${item}`).join("\n") || "(none)";
   const reply = await harness.json<{ criteria: string[]; guardrails: string[] }>({
     ...(signal ? { signal } : {}), system: REVISE_SYSTEM,
-    prompt: `Task: ${bundle.task}${bundle.description ? `\n${bundle.description}` : ""}\n\nCriteria:\n${list(bundle.criteria)}\n\nGuardrails:\n${list(bundle.guardrails)}\n\nWhat the person said:\n${feedback}\n\nReply with the revised criteria and guardrails.`,
+    prompt: `Task: ${bundle.task}${bundle.description ? `\n${bundle.description}` : ""}\n\nCriteria:\n${list(bundle.criteria, "C")}\n\nGuardrails:\n${list(bundle.guardrails, "G")}\n\nWhat the person said (a note may name a check by its number, such as C2):\n${feedback}\n\nReply with the revised criteria and guardrails, without their numbers.`,
     schema: { type: "object", additionalProperties: false, required: ["criteria", "guardrails"], properties: { criteria: { type: "array", items: { type: "string" } }, guardrails: { type: "array", items: { type: "string" } } } },
   });
   const clean = (items: unknown, fallback: readonly string[] | undefined) => {
-    const kept = Array.isArray(items) ? items.filter((item): item is string => typeof item === "string" && !!item.trim()).map(item => item.trim()).slice(0, 12) : [];
+    const kept = Array.isArray(items) ? items.filter((item): item is string => typeof item === "string" && !!item.trim()).map(item => item.trim().replace(/^[CG]\d{1,2}[.:)]\s+/, "")).slice(0, 12) : [];
     return kept.length || !fallback?.length ? kept : [...fallback];
   };
   const revised: TaskBundle = { ...bundle, criteria: clean(reply.criteria, bundle.criteria), guardrails: clean(reply.guardrails, bundle.guardrails) };

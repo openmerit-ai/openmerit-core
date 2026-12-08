@@ -259,8 +259,8 @@ export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, 
  * the answer; the agent eval checks the tool calls.
  */
 export function personGrade(detail: string, truth: Record<string, string> = QUEUES): "good" | "bad" {
-  const input = /Input:\n([^]*?)\nAnswer:/.exec(detail)?.[1] ?? "";
-  const answer = /Answer:\n([^]*?)(?:\nTool calls: |\nYou said: |$)/.exec(detail)?.[1]?.trim() ?? "";
+  const input = /Input:\n([^]*?)\n(?:What it did:|Answer:)/.exec(detail)?.[1] ?? "";
+  const answer = /Answer:\n([^]*?)(?:\nA right answer must:|\nYou said: |$)/.exec(detail)?.[1]?.trim() ?? "";
   const ticket = Object.keys(truth).find(item => input.includes(item));
   return ticket && answer === truth[ticket] ? "good" : "bad";
 }
@@ -270,11 +270,11 @@ export function personGrade(detail: string, truth: Record<string, string> = QUEU
  * relayed by the coding agent and confirmed by the same caller as the person, as the app would.
  */
 /** Runs a job to its end, grading each answer as a person would; `onGrades` sees each set of grading questions. */
-export async function untilDone<T extends { text: string; data: Record<string, unknown> }>(agent: { tool: (name: string, args: Record<string, unknown>) => Promise<T>; api: (path: string, init?: RequestInit) => Promise<{ status: number; body: unknown }> }, jobId: string, timeoutMs = 180_000, onGrades?: (questions: { id: string; detail: string }[]) => void, truth?: Record<string, string>): Promise<T> {
+export async function untilDone<T extends { text: string; data: Record<string, unknown> }>(agent: { tool: (name: string, args: Record<string, unknown>) => Promise<T>; api: (path: string, init?: RequestInit) => Promise<{ status: number; body: unknown }> }, jobId: string, timeoutMs = 180_000, onGrades?: (questions: { id: string; prompt: string; detail: string }[]) => void, truth?: Record<string, string>): Promise<T> {
   return waitFor(async () => {
     const value = await agent.tool("openmerit_result", { job_id: jobId });
     if (value.data.status === "needs_input" && value.data.phase === "grading") {
-      const questions = value.data.questions as { id: string; detail: string }[];
+      const questions = value.data.questions as { id: string; prompt: string; detail: string }[];
       onGrades?.(questions);
       const held = await agent.tool("openmerit_answer", { job_id: jobId, answers: Object.fromEntries(questions.map(question => [question.id, personGrade(question.detail, truth)])) });
       const confirmation = held.data.confirmation as { id: string } | undefined;

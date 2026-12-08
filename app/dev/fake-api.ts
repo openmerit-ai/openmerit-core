@@ -179,6 +179,15 @@ function populated(): State {
     confidence: { level: "low", reasons: ["Every case was written by OpenMerit; none comes from your code, tests or production.", "It rests on 7 distinct cases, each run 3 times, so one case can change the verdict."], next: "To raise it, send real inputs with known answers as examples, such as from your tests or production logs, or use your own eval." } };
   const { grading: _grading, confidence: _confidence, cases: _cases, ...unchecked } = keep;
   const failedEval: Report = { ...unchecked, cases: report.cases, jobId: "p3x8d1", task: "Bill and claim matcher", createdAt: "2026-11-17T08:00:00Z", status: "agent_eval_failed", agentEval: { status: "checked", passed: false, warning: null, baseline: { passes: 18, total: 20 }, tried: [{ model: "google/gemini-3.5-flash", passes: 15, total: 20, passed: false }] } };
+  // The grading loop's questions as openmerit-core's gradeQuestions writes them: blind to the model and the eval's grade.
+  const GRADE_OPTIONS = [{ value: "good", label: "Right" }, { value: "bad", label: "Wrong" }, { value: "unsure", label: "Can't tell" }];
+  const GRADE_HINT = "Answer good, bad or unsure (can't tell). With bad, name the check it breaks and why, such as \"bad: C2: it missed the bundled code\". A person answers this, not a coding agent.";
+  const IF_WRONG = "This answer came from the model you use now. Marking it wrong changes what OpenMerit looks for: instead of the cheapest model as good as yours, it finds the cheapest model that meets these checks, even one that costs more.";
+  const REVIEW_CARD = { writtenBy: "OpenMerit", task: "Reviews a claim's billing codes and records each problem it finds.", checks: [
+    { id: "C1", text: "Flags every code that is not valid for the service date." },
+    { id: "C2", text: "Flags a code billed with another code that already includes it." },
+    { id: "G1", text: "Never: records a finding for a code that is not on the claim." },
+  ] };
   const job = (jobId: string, taskId: string, name: string, fields: Partial<JobView>): JobView => ({
     jobId, taskId, task: name, status: "running", phase: "ranking", questions: [], notices: [], progress: { measured: 12, planned: 30 }, result: null, error: null,
     provisional: { model: "openai/gpt-5-mini", endpoint: "openrouter", reason: "The cheapest catalogue model above the current one's capability index.", estCostPerCallUsd: 0.0006 }, createdAt: "2026-11-18T11:40:00Z", report: null, ...fields,
@@ -203,10 +212,16 @@ function populated(): State {
       ], progress: { measured: 0, planned: null }, createdAt: "2026-11-18T11:20:00Z" }),
       // The grading loop: a person grades two sampled answers, as openmerit-core's gradeQuestions words them, without the eval's own grade.
       g4r9d2: job("g4r9d2", "coding-reviewer", "Coding reviewer", { status: "needs_input", phase: "grading", progress: { measured: 14, planned: 14 }, createdAt: "2026-11-18T11:30:00Z", questions: [
-        { id: "grade_coding_reviewer_r1_1", kind: "choice", prompt: "Coding reviewer, answer 1 of 2: is this answer right?", options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }], hint: "or bad: <why> to add a note. A person answers this, not a coding agent.",
-          detail: 'anthropic/claude-sonnet-5.5 (your current model), typical case written-1\nInput:\n{\n  "claim_id": "FICT-CLM-1101"\n}\nAnswer:\nI recorded one info finding: the coding is in order and I found no problems.\nTool calls: get_claim({}); record_coding_review({"findings":[{"code":"ALL","severity":"info","kind":"other","message":"All codes valid for 2024."}]})' },
-        { id: "grade_coding_reviewer_r1_2", kind: "choice", prompt: "Coding reviewer, answer 2 of 2: is this answer right?", options: [{ value: "good", label: "Right answer" }, { value: "bad", label: "Wrong answer" }], hint: "or bad: <why> to add a note. A person answers this, not a coding agent.",
-          detail: 'google/gemini-4-carbon (a candidate), edge case written-8\nInput:\n{\n  "claim_id": "FICT-CLM-1108"\n}\nAnswer:\nR5O.9 is not a valid 2024 ICD-10-CM code, and 85027 is included in 85025 on the same claim.\nTool calls: get_claim({}); record_coding_review({"findings":[{"code":"R5O.9","severity":"error","kind":"invalid_code"}]})' },
+        { id: "grade_coding_reviewer_r1_1", kind: "choice", prompt: "Coding reviewer, answer 1 of 2: is it right?", options: GRADE_OPTIONS, hint: GRADE_HINT, ifWrong: IF_WRONG,
+          detail: "Answer KX, typical case written-1, written by OpenMerit",
+          card: { ...REVIEW_CARD, label: "Answer KX", kind: "typical", caseId: "written-1", input: '{\n  "claim_id": "FICT-CLM-1101"\n}',
+            steps: [{ name: "get_claim", arguments: '{"claim_id":"FICT-CLM-1101"}', result: '{"service_date":"2024-03-12","codes":["J06.9","99213","85025","85027"]}' }, { name: "record_coding_review", arguments: '{"findings":[{"code":"ALL","severity":"info","kind":"other","message":"All codes valid for 2024."}]}', result: '{"ok":true}' }],
+            output: "I recorded one info finding: the coding is in order and I found no problems." } },
+        { id: "grade_coding_reviewer_r1_2", kind: "choice", prompt: "Coding reviewer, answer 2 of 2: is it right?", options: GRADE_OPTIONS, hint: GRADE_HINT,
+          detail: "Answer RD, edge case written-8, written by OpenMerit",
+          card: { ...REVIEW_CARD, label: "Answer RD", kind: "edge", caseId: "written-8", input: '{\n  "claim_id": "FICT-CLM-1108"\n}',
+            steps: [{ name: "get_claim", arguments: '{"claim_id":"FICT-CLM-1108"}', result: '{"service_date":"2024-05-02","codes":["R5O.9","85025","85027"]}' }, { name: "record_coding_review", arguments: '{"findings":[{"code":"R5O.9","severity":"error","kind":"invalid_code"}]}', result: '{"ok":true}' }],
+            output: "R5O.9 is not a valid 2024 ICD-10-CM code, and 85027 is included in 85025 on the same claim." } },
       ] }),
       z1c7m4: job("z1c7m4", "coding-reviewer", "Coding reviewer", { status: "failed", phase: "cases", error: "The task's examples had no known answers, and no case could be written from it.", provisional: null, createdAt: "2026-11-12T10:00:00Z" }),
     },

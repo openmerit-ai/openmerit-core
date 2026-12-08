@@ -1,4 +1,4 @@
-import { ApiError, type Endpoint, type Fix, type JobView, type MeasuredModel, type Report } from "../api.ts";
+import { ApiError, type Endpoint, type Fix, type GradeCard, type JobView, type MeasuredModel, type Question, type Report } from "../api.ts";
 import { liveText } from "../live.ts";
 import { date, endpointName, html, setEndpoints, model, modelName, per1k, plural, seconds, usd, type Html } from "../html.ts";
 import type { Ctx, View } from "../view.ts";
@@ -50,36 +50,64 @@ function measuring(job: JobView): Html {
       <p class="note">Your coding agent gets the result on its next OpenMerit call, and this page shows the report.</p>`;
 }
 
-// The grading loop, blind: each sampled answer without the eval's own grade, and Right answer or Wrong answer with an
-// optional note. The run compares each grade with the eval's, writes the eval again where they differ, and accepts it
-// once they agree on every answer. The task page shows this form; the run page links to it.
+// The grading loop, blind: each sampled answer without the model or the eval's own grade, laid out as its card: the task,
+// what the model saw and did, its answer and what a right answer must do. Right, Wrong or Can't tell; Wrong asks which
+// check it breaks and, on the current model's answer, says what that grade changes. The run compares each grade with the
+// eval's, writes the eval again where they differ, and accepts it once they agree. The task page shows this form.
 export function grading(job: JobView): Html {
   return html`<form class="grade-form" data-action="grade">
-    <p>Is each answer right for your product? Judge the answer itself: OpenMerit compares your grades with its eval, fixes the cases where they differ and asks again, and starts the search once they agree.</p>
-    ${job.questions.map((question, index) => {
-      const lines = (question.detail ?? "").split("\n");
-      return html`<fieldset class="card grade" aria-labelledby="grade-${String(index)}">
-        <legend id="grade-${String(index)}">${question.prompt}</legend>
-        <span class="sub">${lines[0] ?? ""}</span>
-        <pre class="grade-detail">${lines.slice(1).join("\n")}</pre>
-        <div class="grade-choice" role="radiogroup" aria-label="Your grade">
-          <label><input type="radio" name="${question.id}" value="good" required> Right answer</label>
-          <label><input type="radio" name="${question.id}" value="bad"> Wrong answer</label>
-        </div>
-        <label class="grade-note"><span class="sub">What is wrong? (optional)</span><textarea name="${question.id}.note" rows="2"></textarea></label>
-      </fieldset>`;
-    })}
+    <p>For each answer, read what the model saw and what a right answer must do, then say whether it is right for your product. Pick Can't tell when you can't judge it; it counts for nothing. OpenMerit compares your grades with its eval, fixes the cases where they differ, and searches once they agree.</p>
+    ${job.questions.map((question, index) => (question.card ? gradeCard(question, question.card, index) : plainGrade(question, index)))}
     <p class="form-error" role="alert" hidden></p>
     <p><button class="btn primary" type="submit">Send ${plural(job.questions.length, "grade")}</button></p>
   </form>`;
 }
 
-// The grades: good or bad per answer, with the note after a colon, as the coding agent sends them.
+function gradeCard(question: Question, card: GradeCard, index: number): Html {
+  const choice = (value: string, label: string, required = false) => html`<label><input type="radio" name="${question.id}" value="${value}"${required ? html` required` : ""}> ${label}</label>`;
+  return html`<fieldset class="card grade" aria-labelledby="grade-${String(index)}">
+    <legend id="grade-${String(index)}">${question.prompt}</legend>
+    <span class="sub">${card.label} · ${card.kind} case ${card.caseId}, written by ${card.writtenBy}</span>
+    ${question.recheck ? html`<div class="card notice grade-recheck"><p>You said: ${question.recheck.youSaid}</p><p>The eval says: ${question.recheck.evalSays}</p><p class="note">Keep your grade, or change it if the eval's reason is right.</p></div>` : ""}
+    <div class="grade-sec"><span class="sub">The task</span><p>${card.task}</p></div>
+    <div class="grade-sec"><span class="sub">What the model saw</span><pre class="grade-detail">${card.input}</pre></div>
+    ${card.steps.length ? html`<div class="grade-sec"><span class="sub">What it did</span><ol class="grade-steps">${card.steps.map((step) => html`<li>Called <code>${step.name}(${step.arguments})</code>${step.result === undefined ? "" : html`, which returned:<pre class="grade-detail">${step.result}</pre>`}</li>`)}</ol></div>` : ""}
+    <div class="grade-sec"><span class="sub">Its answer</span><pre class="grade-detail">${card.output || "(no text)"}</pre></div>
+    ${card.checks.length ? html`<div class="grade-sec"><span class="sub">A right answer must</span><ul class="grade-checks">${card.checks.map((check) => html`<li><code>${check.id}</code><span>${check.text}</span></li>`)}</ul></div>` : ""}
+    <div class="grade-choice" role="radiogroup" aria-label="Your grade">${choice("good", "Right", true)}${choice("bad", "Wrong")}${(question.options ?? []).some((option) => option.value === "unsure") ? choice("unsure", "Can't tell") : ""}</div>
+    <div class="grade-why">
+      ${card.checks.length ? html`<span class="sub">Which check does it break?</span><div class="grade-rules">${card.checks.map((check) => html`<label><input type="checkbox" name="${question.id}.checks" value="${check.id}"> ${check.id}</label>`)}</div>` : ""}
+      ${question.ifWrong ? html`<p class="note grade-warn">${question.ifWrong}</p>` : ""}
+    </div>
+    <label class="grade-note"><span class="sub">Why? What should it have done? (optional)</span><textarea name="${question.id}.note" rows="2"></textarea></label>
+  </fieldset>`;
+}
+
+// A question asked before cards: its detail as text.
+function plainGrade(question: Question, index: number): Html {
+  const lines = (question.detail ?? "").split("\n");
+  return html`<fieldset class="card grade" aria-labelledby="grade-${String(index)}">
+    <legend id="grade-${String(index)}">${question.prompt}</legend>
+    <span class="sub">${lines[0] ?? ""}</span>
+    <pre class="grade-detail">${lines.slice(1).join("\n")}</pre>
+    <div class="grade-choice" role="radiogroup" aria-label="Your grade">
+      <label><input type="radio" name="${question.id}" value="good" required> Right answer</label>
+      <label><input type="radio" name="${question.id}" value="bad"> Wrong answer</label>
+    </div>
+    <label class="grade-note"><span class="sub">What is wrong? (optional)</span><textarea name="${question.id}.note" rows="2"></textarea></label>
+  </fieldset>`;
+}
+
+// The grades as the coding agent sends them: good, bad or unsure, then for bad the checks it breaks, and the note, after colons ("bad: C2: why").
 export async function sendGrades(form: HTMLFormElement, job: JobView, ctx: Ctx): Promise<void> {
   const values = new FormData(form), error = form.querySelector<HTMLElement>(".form-error");
   const answers = Object.fromEntries(job.questions.flatMap((question) => {
-    const verdict = values.get(question.id), note = String(values.get(`${question.id}.note`) ?? "").trim();
-    return verdict ? [[question.id, note ? `${String(verdict)}: ${note}` : String(verdict)]] : [];
+    const verdict = values.get(question.id);
+    if (!verdict) return [];
+    const note = String(values.get(`${question.id}.note`) ?? "").trim();
+    const checks = verdict === "bad" ? values.getAll(`${question.id}.checks`).map(String) : [];
+    const why = [checks.join(", "), note].filter(Boolean).join(": ");
+    return [[question.id, why ? `${String(verdict)}: ${why}` : String(verdict)]];
   }));
   try {
     await ctx.api.send("POST", `/api/runs/${encodeURIComponent(job.jobId)}/answers`, { answers });
