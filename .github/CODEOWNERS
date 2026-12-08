@@ -1,0 +1,18 @@
+# The paths in .github/high-risk-paths; change both together. The ruleset on main requires a code
+# owner's approval for these, and GitHub never lets a pull request's author approve it. Every
+# pull request is opened as @laz-aslam, so @psbots approves.
+/.github/ @psbots
+/AGENTS.md @psbots
+/tsconfig.base.json @psbots
+/scripts/check-typescript.ts @psbots
+/scripts/typescript-ratchet.json @psbots
+/scripts/deploy.ts @psbots
+/cloud/scripts/ @psbots
+/cloud/Dockerfile @psbots
+/wrangler*.jsonc @psbots
+/openmerit-core/src/server/billing.ts @psbots
+/openmerit-core/src/server/subscriptions.ts @psbots
+/openmerit-core/src/server/auth.ts @psbots
+/openmerit-core/src/server/keys.ts @psbots
+/app/auth.ts @psbots
+/openmerit-core/src/server/actors/ @psbots
