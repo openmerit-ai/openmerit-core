@@ -168,9 +168,12 @@ export interface Decision { jobId: string; taskId: string; decision: "approved" 
 // GET /api/runs/:id: the saved report once the job has one, with the user's decision on its change.
 export interface Report extends JobResult { jobId: string; task: string; createdAt: string; decision?: Decision | null }
 
-// A job's question. In the grading loop (phase "grading") each is one sampled answer: detail holds the model, the
-// input and the answer, without the eval's own grade, and the answer is good or bad, with an optional note after a colon.
-export interface Question { id: string; kind: "choice" | "multi" | "confirm" | "text"; prompt: string; detail?: string; options?: { value: string; label: string }[]; default?: string | string[] | boolean | number; hint?: string }
+// A job's question. In the grading loop (phase "grading") each is one sampled answer, without the model or the eval's own
+// grade: card lays out the task, what the model saw and did, its answer and the checks (absent from questions asked before
+// it), and the answer is good, bad or unsure, with an optional note after a colon. ifWrong, on the current model's answers,
+// is what a Wrong grade changes. recheck, on a question asked again where the eval disagreed, holds both verdicts.
+export interface GradeCard { label: string; kind: string; caseId: string; writtenBy: string; task: string; input: string; steps: { name: string; arguments: string; result?: string }[]; output: string; checks: { id: string; text: string }[] }
+export interface Question { id: string; kind: "choice" | "multi" | "confirm" | "text"; prompt: string; detail?: string; options?: { value: string; label: string }[]; default?: string | string[] | boolean | number; hint?: string; card?: GradeCard; ifWrong?: string; recheck?: { youSaid: string; evalSays: string } }
 
 // GET /api/runs/:id before then: the job's live state, with report null.
 export interface JobView {

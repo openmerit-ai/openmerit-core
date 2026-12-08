@@ -8,7 +8,7 @@ import { projectView } from "../views/project.ts";
 import { accountView } from "../views/account.ts";
 import { choices, guardrailsView, parse } from "../views/guardrails.ts";
 import { planView } from "../views/plan.ts";
-import { runView } from "../views/run.ts";
+import { grading, runView } from "../views/run.ts";
 import { runsView } from "../views/runs.ts";
 import { tasksView } from "../views/tasks.ts";
 import type { EvalDraft, EvalView, GitHubAccess, Repo, TaskDetail } from "../api.ts";
@@ -105,10 +105,15 @@ test("a run in the grading loop asks for grades on its task's page, blind to the
   const task = await loaded(tasksView, me, "task=coding-reviewer");
   const shown = tasksView.render(task, page(me, "task=coding-reviewer")).__html;
   assert.equal(shown.match(/<fieldset class="card grade"/g)?.length, 2);
-  for (const question of job.questions) assert.match(shown, new RegExp(`name="${question.id}" value="good"[^>]*> Right answer[^]*value="bad"[^>]*> Wrong answer`));
+  for (const question of job.questions) assert.match(shown, new RegExp(`name="${question.id}" value="good"[^>]*> Right[^]*value="bad"[^>]*> Wrong[^]*value="unsure"[^>]*> Can(?:'|&#39;|&#x27;)t tell`));
+  // Wrong asks which check the answer breaks; only the current model's answer says what that grade changes.
+  assert.equal(shown.match(/name="grade_coding_reviewer_r1_\d\.checks" value="C2"/g)?.length, 2);
+  assert.equal(shown.match(/class="note grade-warn"/g)?.length, 1);
   const read = text(tasksView.render(task, page(me, "task=coding-reviewer")));
-  assert.match(read, /Coding reviewer The code uses[^]* Grade answers Retire[^]*Grade Its Answers Is each answer right for your product\?[^]*g4r9d2 claude-code 18 Nov 2026 – Waiting for your grades/);
-  assert.match(read, /Coding reviewer, answer 1 of 2: is this answer right\? anthropic\/claude-sonnet-5\.5 \(your current model\), typical case written-1/);
+  assert.match(read, /Coding reviewer The code uses[^]* Grade answers Retire[^]*Grade Its Answers For each answer, read what the model saw and what a right answer must do[^]*g4r9d2 claude-code 18 Nov 2026 – Waiting for your grades/);
+  // The card shows what the model saw, including each tool's result, and the checks; never which model answered.
+  assert.match(read, /Coding reviewer, answer 1 of 2: is it right\? Answer KX · typical case written-1, written by OpenMerit The task Reviews a claim's billing codes[^]*What it did[^]*which returned:[^]*"85027"[^]*A right answer must C1 Flags every code/);
+  assert.doesNotMatch(read, /claude-sonnet-5\.5 \(|gemini-4-carbon|your current model\)/);
   // Blind: neither the eval's verdict nor its reason is shown.
   assert.doesNotMatch(read, /OpenMerit's grade|OpenMerit: (passed|failed)|has no activity_id/);
   assert.match(read, /Send 2 grades/);
@@ -117,6 +122,13 @@ test("a run in the grading loop asks for grades on its task's page, blind to the
   // The fake applies grades as the cloud app does: once every answer has one, the run measures again.
   const graded = await fake(new Request("https://openmerit.ai/api/runs/g4r9d2/answers", { method: "POST", headers: { authorization: "Bearer preview-populated", "content-type": "application/json" }, body: JSON.stringify({ answers: Object.fromEntries(job.questions.map(question => [question.id, "bad: placeholder code"])) }) }));
   assert.deepEqual([graded.status, ((await graded.json()) as JobView).status], [200, "running"]);
+
+  // A recheck lays out the same card, with the person's grade and the eval's verdict and reason above it, and no Can't tell.
+  const [first] = job.questions;
+  const recheck = { ...first!, id: "grade_coding_reviewer_r1_check_1", options: first!.options!.filter(option => option.value !== "unsure"), recheck: { youSaid: "Right answer.", evalSays: "Wrong answer. It missed that 85027 is included in 85025." } };
+  const rechecked = grading({ ...job, questions: [recheck] });
+  assert.match(text(rechecked), /Answer KX · typical case written-1, written by OpenMerit You said: Right answer\. The eval says: Wrong answer\. It missed that 85027 is included in 85025\./);
+  assert.doesNotMatch(rechecked.__html, /value="unsure"/);
 
   const base = await get<Report>("/api/runs/k7m2q9");
   const summary = "Your current model fails 1 of your checks (G3); the cheapest model that passes them is anthropic/claude-haiku-5-5, at $0.40 more per 1,000 calls.";

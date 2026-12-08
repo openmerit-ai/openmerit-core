@@ -1,7 +1,7 @@
 // The grading loop (eval/loop.ts): revision changes only the disputed cases, one dispute is tolerated, and graded answers are not asked again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advanceLoop, answerKey, disputedCases, pickSamples, reviseEval, startLoop, type RunArtifact, type SampleGrade } from "../src/eval/loop.ts";
+import { advanceLoop, answerKey, disputedCases, gradeQuestions, IF_WRONG, pickSamples, readGrade, recheckQuestions, reviseEval, startLoop, type LoopState, type RunArtifact, type SampleGrade } from "../src/eval/loop.ts";
 import type { Harness } from "../src/harness/harness.ts";
 import type { Case, TaskBundle } from "../src/ranking/index.ts";
 
@@ -14,11 +14,11 @@ test("revising the eval from one disputed case keeps every other case word for w
     { id: "example-1", input: { ticket: "Refund my invoice" }, expected: "billing", origin: "example" },
     ...Array.from({ length: 18 }, (_, index): Case => ({ id: `written-${index + 1}`, input: { ticket: `Ticket number ${index + 1}` }, expected: index % 2 ? "billing" : "technical", origin: "written", kind: "typical", approved: true })),
   ];
-  const writes: string[] = [];
+  const writes: string[] = [], revisions: string[] = [];
   const harness: Harness = {
     kind: "api", label: "fake", usage: { calls: 0, costUsd: 0, unknownCost: 0, inputTokens: 0, outputTokens: 0 },
     async json<T>(request: { system: string; prompt: string }): Promise<T> {
-      if (request.system.includes("revising")) return { criteria: ["The queue is the one the ticket's main problem belongs to."], guardrails: [] } as T;
+      if (request.system.includes("revising")) { revisions.push(request.prompt); return { criteria: ["C1. The queue is the one the ticket's main problem belongs to."], guardrails: ["C50.9 is never routed to billing."] } as T; }
       writes.push(request.prompt);
       // The writer also offers a case that repeats a kept one, which must not come back as new.
       return { cases: [
@@ -45,7 +45,11 @@ test("revising the eval from one disputed case keeps every other case word for w
   assert.equal(added.length, 1);
   assert.equal(added[0]!.input.ticket, "My card was charged twice and the app crashed");
   assert.ok(!cases.some(item => item.id === added[0]!.id), `a new ID, not ${added[0]!.id}`);
+  // The reviser sees the checks numbered as the person's notes name them, and its numbers do not end up in the criteria.
+  assert.match(revisions[0]!, /Criteria:\nC1\. The queue fits the ticket\.\n\nGuardrails:\n\(none\)/);
   assert.deepEqual(revised.bundle.criteria, ["The queue is the one the ticket's main problem belongs to."]);
+  // A rule that starts with a code such as an ICD-10 one keeps it.
+  assert.deepEqual(revised.bundle.guardrails, ["C50.9 is never routed to billing."]);
 });
 
 test("one disputed case is tolerated and left out, unless the person graded the current model's answer wrong where the eval passed it, or another case is disputed too, kept grades included", () => {
@@ -86,4 +90,31 @@ test("sampling skips graded answers and asks about rewritten cases first", () =>
   assert.equal(picked.length, 2);
   assert.equal(picked[0]!.caseId, "w5");
   assert.ok(!picked.some(item => item.caseId === "w1"));
+});
+
+test("a grade question shows what the model saw and what a right answer must do, never which model answered", () => {
+  const bundle = { task: "Coding reviewer", description: "Reviews a claim's billing codes and records each problem it finds.", criteria: ["Flags every code not valid for the service date."], guardrails: ["Record a finding for a code not on the claim."] };
+  const answers = [{ caseId: "written-1", kind: "typical", input: { claim_id: "FICT-CLM-1101" }, output: "No problems found.", pass: true, failedChecks: [],
+    toolCalls: [{ name: "get_claim", arguments: "{}", result: "{\"codes\":[\"J06.9\",\"85025\",\"85027\"]}" }] }];
+  const samples = pickSamples([{ model: "anthropic/claude-sonnet-5.5", role: "current", answers }, { model: "google/gemini-4-carbon", role: "trial", answers }], 1);
+  const loop = (bar: LoopState["bar"]): LoopState => ({ ...startLoop(1, bar, true), status: "grading", artifact: { round: 1, evalVersion: 1, samples } });
+  const [current, trial] = gradeQuestions(bundle, loop("current"));
+  // Blind: the same answer from two models reads the same but for its label.
+  assert.equal(current!.detail.replace(/^Answer [A-Z]{2}/, ""), trial!.detail.replace(/^Answer [A-Z]{2}/, ""));
+  assert.notEqual(current!.card.label, trial!.card.label);
+  assert.doesNotMatch(current!.detail, /claude|gemini|current model|passed|failed/);
+  // The tool's result is shown, and the checks are numbered as the judge numbers them.
+  assert.match(current!.detail, /1\. Called get_claim\(\{\}\), which returned: \{"codes":\["J06\.9","85025","85027"\]\}/);
+  assert.deepEqual(current!.card.checks.map(check => check.id + " " + check.text), ["C1 Flags every code not valid for the service date.", "G1 Never: Record a finding for a code not on the claim."]);
+  assert.equal(current!.card.writtenBy, "OpenMerit");
+  // A Wrong grade on the current model's answer changes the bar, so that answer says so; once the criteria are the bar, nothing changes.
+  assert.deepEqual([current!.ifWrong, trial!.ifWrong], [IF_WRONG, undefined]);
+  assert.equal(gradeQuestions(bundle, loop("criteria"))[0]!.ifWrong, undefined);
+  assert.deepEqual(current!.options.map(option => option.value), ["good", "bad", "unsure"]);
+  // A recheck shows the person's grade and the eval's reason, and takes only Right or Wrong.
+  const [again] = recheckQuestions(bundle, 1, [{ sample: { ...samples[0]!, pass: false, reason: "It missed that 85027 is included in 85025." }, grade: { verdict: "good" } }]);
+  assert.deepEqual(again!.recheck, { youSaid: "Right answer.", evalSays: "Wrong answer. It missed that 85027 is included in 85025." });
+  assert.deepEqual(again!.options.map(option => option.value), ["good", "bad"]);
+  assert.equal(again!.card.label, current!.card.label, "the same label as the blind question");
+  assert.deepEqual([readGrade("can't tell"), readGrade("bad: C1: missed R50.9"), readGrade("maybe")], [{ verdict: "unsure" }, { verdict: "bad", note: "C1: missed R50.9" }, null]);
 });

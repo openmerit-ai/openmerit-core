@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Grading shows what you need to judge an answer.** Each answer now comes as a card: the task, what the model saw, including what each tool returned (the claim behind a claim ID, say), what it did step by step, its answer, and the checks a right answer must pass. You saw the input and the calls the model made, but not what the tools returned, so judging "the coding is in order" without the claim's codes meant guessing. The card no longer names the model, so you grade the answer, not who gave it.
+- You can answer Can't tell; it counts for nothing, where a forced guess rewrote the eval. With Wrong you can name the checks the answer breaks (C2, G1); the eval's rewrite sees the checks numbered the same way. When OpenMerit asks again where the eval disagrees with you, the app now shows its verdict and reason above the answer.
+- Marking the current model's answer wrong now says what it changes, in the app once you pick Wrong and in the coding agent before it sends the grade: the run then looks for the cheapest model that meets the checks, even one that costs more. A grade like that moved a run to the checks without anyone knowing.
+
 - **Every verdict says how much to trust it.** A result that recommends a switch or keeps the current model now carries a confidence, High, Medium or Low, with the reasons that limit it and the step that would raise it most: cases OpenMerit wrote rather than real ones, fewer than 20 distinct cases, a judge or written answers no person has checked, or, measured against your checks, a case the current model failed in every run that no person graded wrong. `openmerit_result` tells the coding agent to pass it on, and the report and its web page show it. A coding agent had to judge this alone: one ended a run with "how much to trust it: not much", since it rested on 7 cases OpenMerit wrote.
 - A run whose current model you graded wrong, where no model met the eval's checks, no longer says "Keep" the current model: it says no model OpenMerit tried meets your checks, the current model included, so there is nothing to switch to.
 

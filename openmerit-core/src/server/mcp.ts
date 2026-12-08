@@ -35,9 +35,9 @@ export function describeJob(view: JobView, appUrl: string, decision: Decision | 
   const lines = [`Job ${view.jobId} for ${view.task}: ${view.status} (${view.phase}).`];
   if (view.questions.length) {
     lines.push(view.phase === "grading"
-      ? `It needs a person to grade its answers: show the user each answer below with its detail, ask whether it looks right, and send their verdicts with openmerit_answer, job_id "${view.jobId}", answers keyed by question id: good or bad, with their note after a colon ("bad: <why>"). Never grade for them. They can also grade on the run's page, ${appUrl}/r/${view.jobId}/.`
+      ? `It needs a person to grade its answers: show the user each answer below with its whole detail (the task, what the model saw and did, its answer and what a right answer must do), ask whether it is right, and send their verdicts with openmerit_answer, job_id "${view.jobId}", answers keyed by question id: good, bad, or unsure when they cannot tell, which counts for nothing (a question that shows the eval's verdict takes only good or bad). With bad, ask which check it breaks and why, and send it after a colon ("bad: C2: <why>"). Never grade for them. They can also grade on the run's page, ${appUrl}/r/${view.jobId}/.`
       : `It needs the user. Ask them, then call openmerit_answer with job_id "${view.jobId}" and answers keyed by question id:`);
-    for (const question of view.questions) lines.push(`- [${question.id}] (${question.kind}) ${question.prompt}${question.options ? `\n  Options: ${question.options.map(option => option.value).join(" | ")}` : ""}${question.detail ? `\n  ${question.detail.split("\n").join("\n  ")}` : ""}${question.hint ? `\n  ${question.hint}` : ""}`);
+    for (const question of view.questions) lines.push(`- [${question.id}] (${question.kind}) ${question.prompt}${question.options ? `\n  Options: ${question.options.map(option => option.value).join(" | ")}` : ""}${question.detail ? `\n  ${question.detail.split("\n").join("\n  ")}` : ""}${question.hint ? `\n  ${question.hint}` : ""}${question.ifWrong ? `\n  If they answer bad, tell them before you send it: ${question.ifWrong}` : ""}`);
   }
   const result = view.result;
   if (result?.pick) {
@@ -230,7 +230,7 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
         items: grades.map(question => {
           const [grade = "", ...note] = String((answers as Answers)[question.id]).split(":");
           const label = question.options?.find(option => option.value === grade.trim())?.label ?? grade;
-          return `${question.prompt.replace(/: is this answer right\?$/, "")}: ${label}${note.length ? ` (${note.join(":").trim()})` : ""}`;
+          return `${question.prompt.replace(/: is (?:this answer|it) right\?$/, "")}: ${label}${note.length ? ` (${note.join(":").trim()})` : ""}`;
         }) });
     }
     const handle = client.job.get([view.jobId]);

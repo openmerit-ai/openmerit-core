@@ -278,13 +278,15 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
 
     // Round 1, before any search: the current model's answers and a cheaper model's from the trial, without the eval's grade.
     const asked = await waitFor(result, value => value.data.phase === "grading");
-    const questions = asked.data.questions as { id: string; detail: string }[];
+    const questions = asked.data.questions as { id: string; detail: string; ifWrong?: string; card: { label: string; checks: { id: string }[] } }[];
     assert.ok(questions.length > 6 && questions.every(question => question.id.startsWith("grade_graded_classifier_r1_")), asked.text);
     assert.match(asked.text, /It needs a person to grade its answers[^]*Never grade for them/);
-    const current = questions.filter(question => question.detail.startsWith("openai/gpt-5.4 (your current model)"));
-    const cheaper = questions.filter(question => /^\S+ \(a cheaper model\)/.test(question.detail));
-    assert.equal(current.length + cheaper.length, questions.length);
-    assert.ok(questions.every(question => !/OpenMerit's grade|passed|failed/.test(question.detail)), "a person judges the answer without the eval's grade");
+    // Blind: no question names its model or the eval's grade. Only the current model's answers say what a Wrong grade changes.
+    const current = questions.filter(question => question.ifWrong);
+    const cheaper = questions.filter(question => !question.ifWrong);
+    assert.ok(current.length > 0 && cheaper.length > 0, JSON.stringify(questions.map(question => question.detail.split("\n")[0])));
+    assert.ok(questions.every(question => !/OpenMerit's grade|passed|failed|gpt-|your current model|cheaper model/.test(question.detail)), "a person judges the answer, blind to the model and the eval's grade");
+    assert.ok(questions.every(question => /^Answer [A-Z]{2}, \S+ case \S+, written by /.test(question.detail) && question.detail.includes("\nTask: ")), questions[0]?.detail);
     assert.ok(current.every(question => personGrade(question.detail) === "good"), "the fake's current model answers every case right");
     // The trial moved down the pool to a model the fake answers wrongly, so a person sees wrong answers too.
     assert.ok(cheaper.length > 0 && cheaper.some(question => personGrade(question.detail) === "bad"), JSON.stringify(cheaper.map(question => question.detail.split("\n")[0])));
@@ -324,7 +326,7 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
     assert.ok(round2.length > 0 && round2.length <= 4, `${round2.length} questions in round 2`);
     const round1 = new Set(questions.map(question => answerOf(question.detail)));
     assert.ok(round2.every(question => !round1.has(answerOf(question.detail))), "no answer is asked about twice");
-    const spotChecked: { id: string; detail: string }[][] = [];
+    const spotChecked: { id: string; prompt: string; detail: string }[][] = [];
     const done = await untilDone(agent, jobId, undefined, questions => spotChecked.push(questions));
     assert.equal(done.data.status, "done", done.text);
     const report = (await agent.api<{ grading: { rounds: number; accepted: boolean; bar: string; summary: string | null }; evalVersion: number }>(`/api/runs/${jobId}`)).body;
@@ -339,7 +341,7 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
     assert.deepEqual(evaluation.spec.criteria, ["The queue is the one the ticket's main problem belongs to."]);
 
     // Before it was recommended, the person checked a few of the pick's answers, in a round of their own.
-    const spot = (asked: { id: string; detail: string }[]) => asked.filter(question => /\(a candidate\)/.test(question.detail));
+    const spot = (asked: { id: string; prompt: string }[]) => asked.filter(question => question.prompt.includes("the model OpenMerit would recommend"));
     assert.ok(spotChecked.some(questions => spot(questions).length > 0 && spot(questions).length <= 4), "a spot-check of the pick's answers");
 
     // The task keeps every answer the person graded, across rounds; the accepted eval's cases still have theirs.
@@ -360,7 +362,13 @@ test("a person grades a run's answers: a disagreement writes the eval again, agr
     assert.match(second.text, new RegExp(`The eval grades \\d+ of the answers you graded differently from you: [^\\n]*${disputed.caseId} \\(${disputed.model.replace(/[.]/g, "\\.")}\\)[^\\n]*\\. This run writes that case of eval version 1 again`));
     const trialQuestions = asked2[0] ?? [];
     assert.ok(trialQuestions.length > 0 && trialQuestions.length <= 4, `${trialQuestions.length} questions after the rewrite`);
-    assert.ok(trialQuestions.every(question => !kept.some(item => question.detail.includes(`Answer:\n${item.output}\n`) && question.detail.includes(item.model) && question.detail.includes(`case ${item.caseId},`))), "kept answers are not asked again");
+    // Blind questions do not name the model, so each is matched to the grade the task stored for it: its case and text, from a model
+    // whose grade of that answer was not kept before the run. A kept answer asked again would match only a kept grade. The disputed case is written again and asked on purpose.
+    const sameAnswer = (item: { caseKey: string; model: string; output: string }) => `${item.caseKey}|${item.model}|${item.output}`;
+    const before = new Set(kept.map(sameAnswer)), after = await accountActor.taskGrades(task!.id);
+    const shows = (question: { detail: string }, item: { caseId: string; output: string }) => question.detail.includes(`case ${item.caseId},`) && new RegExp(`\\nAnswer:\\n${item.output.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\n|$)`).test(question.detail);
+    const askedAgain = trialQuestions.filter(question => !after.some(item => item.caseKey !== disputed.caseKey && shows(question, item) && !before.has(sameAnswer(item))) && after.some(item => item.caseKey !== disputed.caseKey && shows(question, item)));
+    assert.deepEqual(askedAgain.map(question => question.detail.split("\n")[0]), [], "kept answers are not asked again");
     const later = (await agent.api<{ grading: { accepted: boolean; bar: string }; evalVersion: number }>(`/api/runs/${String(next.data.job_id)}`)).body;
     assert.deepEqual([later.grading.accepted, later.grading.bar, later.evalVersion], [true, "criteria", 2]);
     const rewrittenEval = (await agent.api<{ accepted: { version: number; cases: { id: string }[] } }>(`/api/tasks/${task!.id}/eval`)).body.accepted;
