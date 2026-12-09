@@ -1,6 +1,6 @@
 # Amp orbs
 
-`.agents/setup` installs Node.js 22.19.0 (the CI version) into `~/.local/bin` and runs `npm ci` at the repository root (the website), in `openmerit-core/` (the `openmerit` npm package), in `playground/` and in `cloud/` (the hosted deploy of the server in `openmerit-core/src/server`, behind openmerit.ai/mcp), each with its own lockfile; `.agents/resume` checks they are still installed. Rerun `.agents/setup` after changing a lockfile. The project declares no orb services.
+`.agents/setup` installs Node.js 22.23.5 (the CI version) into `~/.local/bin` and runs `npm ci` at the repository root (the website), in `openmerit-core/` (the `openmerit` npm package), in `playground/` and in `cloud/` (the hosted deploy of the server in `openmerit-core/src/server`, behind openmerit.ai/mcp), each with its own lockfile; `.agents/resume` checks they are still installed. Rerun `.agents/setup` after changing a lockfile. The project declares no orb services.
 
 Setup also installs Docker's buildx plugin, which the cloud app's deploy uses to build its image. The Docker daemon cannot be part of the snapshot, so start it before a cloud deploy with `amp orb service start docker --command 'sudo -n dockerd --group user'` (the `--group` gives the orb user the socket) and check it with `docker info`; stop it afterwards with `amp orb service stop docker`.
 

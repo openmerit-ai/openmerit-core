@@ -16,7 +16,7 @@ step() {
 }
 
 # Keep in sync with node-version in .github/workflows/ci.yml.
-NODE_VERSION=22.19.0
+NODE_VERSION=22.23.5
 node_dist="node-v${NODE_VERSION}-linux-x64"
 node_home="$HOME/.local/share/node/$node_dist"
 bin_dir="$HOME/.local/bin" # Already on PATH for Amp commands, login shells, and services.

@@ -1,7 +1,7 @@
 # The OpenMerit cloud app as a Rivet Cloud actor node. The server is openmerit-core/src/server, run from
 # source with the openmerit-core modules it imports. Build from the repository root:
 #   docker build -f cloud/Dockerfile .
-FROM node:22.19.0-bookworm-slim
+FROM node:22.23.5-bookworm-slim
 # git clones the GitHub repositories a project adds (src/server/github.ts), over HTTPS only. The reviewer's
 # and harness's read-only grep and find tools run ripgrep and fd. Debian's fd (8.6) lacks --no-require-git, which Pi's
 # find passes, so fd is the pinned upstream release, checked against its SHA-256; curl leaves with the layer.
