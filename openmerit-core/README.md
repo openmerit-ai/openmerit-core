@@ -11,7 +11,7 @@ The `openmerit` package holds the OpenMerit server, the same one openmerit.ai ru
 ## Install and set up
 
 ```sh
-npm install -g openmerit        # Node.js 22.19 or newer
+npm install -g openmerit        # Node.js 22.20+ or 24.5+
 openmerit setup                 # register `openmerit mcp` with Claude Code and Codex
 openmerit server start          # run the server here; or `openmerit login` for openmerit.ai
 ```
