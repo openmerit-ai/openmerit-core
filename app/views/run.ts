@@ -25,7 +25,8 @@ const verdicts: Record<Report["status"], string> = {
 
 /**
  * A run whose current model never ran, such as when a model key stopped working: it failed, so it is no
- * verdict on the model. A current model that ran and passed too few cases is measured, and stays "no switch".
+ * verdict on the model. A current model that ran and passed too few cases is measured, but nothing was
+ * compared with it, so that is no verdict either.
  */
 const notRun = (data: Report): boolean => data.status === "baseline_failed" && !data.baseline;
 
@@ -36,6 +37,7 @@ function title(data: Data): string {
   // Against the criteria, a current model that misses them too is not endorsed: nothing met them.
   if (data.status === "keep_current" && data.grading?.bar === "criteria" && data.grading.failedChecks.length) return `${data.task}: no model meets your checks`;
   if (data.status === "keep_current" && data.baseline) return `${data.task}: keep ${modelName(data.baseline.model)}`;
+  if (data.status === "baseline_failed") return `${data.task}: nothing compared`;
   return `${data.task}: no switch`;
 }
 
@@ -293,6 +295,7 @@ const prose = (text: string): Html[] => text.split("`").map((part, index) => (in
 
 function change(report: Report): Html {
   const { edits, instructions } = report.edit;
+  if (report.status === "baseline_failed") return html`<div><h2>Change</h2><p class="note">No code change: no model was compared with the one in use now. The notes say why.</p></div>`;
   if (!edits.length && !instructions) return html`<div><h2>Change</h2><p class="note">No code change: keep the model in use now.</p></div>`;
   return html`<div>
         <h2>Change</h2>
