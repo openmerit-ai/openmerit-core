@@ -320,7 +320,8 @@ export function rankTop<M extends { costPerItemUsd: number | null; score: number
 export async function evaluateTask<T extends Rung>(input: EvaluateInput<T>): Promise<EvaluateResult<T>> {
   const { measure, strength, on = {} } = input;
   const repeats = Math.max(1, input.repeats);
-  const sampleSize = input.sampleSize ?? SAMPLE_SIZE;
+  // Try this model runs every option on every item and screens nothing, so one item the current model passes is enough.
+  const sampleSize = input.trying ? 1 : input.sampleSize ?? SAMPLE_SIZE;
   const rules = input.rules ?? {};
   const progress = input.progress ?? newProgress<T>();
   const { tried } = progress;

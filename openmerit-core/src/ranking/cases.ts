@@ -1,7 +1,7 @@
 // The case writer: turns a task bundle into cases. The agent's examples come first, unchanged;
 // then a model, through an injected completion function, writes more inputs with the answers it
-// expects. Written cases that leave a placeholder empty, give a label the bundle does not have or
-// repeat another case are dropped. The optional label check asks the user to confirm the written
+// expects, a few cases per call so no reply is cut off. Written cases that leave a placeholder empty,
+// give a label the bundle does not have or repeat another case are dropped, and counted by why. The optional label check asks the user to confirm the written
 // cases' expected answers, in the Question shape `openmerit_scout` uses.
 import type { Answer, Question } from "../job/workflow.ts";
 import type { ModelClient } from "./clients.ts";
@@ -25,6 +25,11 @@ export function completeWith(client: ModelClient, target: { endpoint: string; mo
 
 /** Cases written when the caller does not say; the examples come on top. */
 export const WRITTEN_CASES = 12;
+/**
+ * Cases asked for in one call. One call for all 12 ran past the reply's token limit on tasks with long
+ * answers and tool results, and a reply cut off is not JSON, so every case in it was lost.
+ */
+export const WRITER_BATCH = 4;
 export const LABEL_CHECK_QUESTION = "label_check";
 
 export const WRITER_SYSTEM = [
@@ -36,7 +41,7 @@ export const WRITER_SYSTEM = [
   "Reply with JSON only: {\"cases\": [{\"kind\": ..., \"input\": {...}, \"expected\": ..., \"toolResults\": {...}}]}.",
 ].join("\n");
 
-function writerPrompt(bundle: TaskBundle, names: string[], count: number, guidance?: string): string {
+function writerPrompt(bundle: TaskBundle, names: string[], count: number, guidance?: string, written: readonly Record<string, string>[] = []): string {
   const output = bundle.output.kind === "label" ? `One of these labels, exactly: ${bundle.output.labels.join(", ")}. "expected" is that label.`
     : bundle.output.kind === "json" ? `JSON matching this schema:\n${JSON.stringify(bundle.output.schema)}\n"expected" is an object with only the fields whose value the input fully determines.`
       : "Free text. \"expected\" is a short reference answer a grader compares meaning against.";
@@ -52,6 +57,8 @@ function writerPrompt(bundle: TaskBundle, names: string[], count: number, guidan
     `Output: ${output}`,
     ...(bundle.examples?.length ? [`Examples the application has:\n${JSON.stringify(bundle.examples.slice(0, 10), null, 2)}`] : []),
     ...(guidance ? [`What a person who grades this task's answers said about the last eval; write cases that follow it:\n${guidance}`] : []),
+    // Each call sees the inputs earlier calls wrote, so the batches add new cases instead of repeating the first one's.
+    ...(written.length ? [`Inputs already written; write different ones, not repeats:\n${written.map(input => `- ${shorten(JSON.stringify(input), 200)}`).join("\n")}`] : []),
     `Write ${count} cases: about ${edge} edge${guardrails ? `, about ${guardrails} guardrail` : ""} and the rest typical. Each "input" has a string for every one of: ${names.join(", ")}.`,
   ].join("\n\n");
 }
@@ -78,6 +85,8 @@ function inputFor(raw: unknown, names: string[]): Record<string, string> | null 
     const value = (raw as Record<string, unknown>)[name];
     if (typeof value === "string" && value.trim()) input[name] = value;
     else if (typeof value === "number" || typeof value === "boolean") input[name] = String(value);
+    // A list or an object, such as a multi-agent task's sub-questions, goes into the prompt as JSON.
+    else if (value && typeof value === "object" && Object.keys(value).length) input[name] = JSON.stringify(value);
     else return null;
   }
   return input;
@@ -102,6 +111,29 @@ export interface WrittenCases {
   question: Question | null;
   /** Examples and written cases dropped: a missing placeholder, an expected answer that does not fit, or a repeat. */
   dropped: number;
+  /** Written cases asked for: the count, or 0 for a prompt without placeholders, which has one possible input. */
+  wanted: number;
+  /**
+   * Why written cases were lost: `unreadable` counts the writer's replies with no readable cases, such as
+   * one cut off at its token limit; the others count cases, as in `dropped`.
+   */
+  lost: { unreadable: number; input: number; expected: number; repeat: number };
+}
+
+/** Why the writer gave fewer usable cases than asked, in words; null when it gave them all. */
+export function shortfallNote(written: Pick<WrittenCases, "cases" | "lost" | "wanted">): string | null {
+  const asked = written.wanted;
+  const kept = written.cases.filter(item => item.origin === "written").length;
+  if (!asked || kept >= asked) return null;
+  const { unreadable, input, expected, repeat } = written.lost;
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const why = [
+    unreadable ? plural(unreadable, "reply was not readable JSON, as when a reply is cut off", "replies were not readable JSON, as when a reply is cut off") : "",
+    input ? plural(input, "case left an input empty", "cases left an input empty") : "",
+    expected ? plural(expected, "case had no expected answer that fits the output", "cases had no expected answer that fits the output") : "",
+    repeat ? plural(repeat, "case repeated another", "cases repeated another") : "",
+  ].filter(Boolean);
+  return `The case writer gave ${kept} usable case${kept === 1 ? "" : "s"} of the ${asked} asked for${why.length ? `: ${why.join(", ")}` : ""}. Fewer cases make the result less certain; run the task again to write them again.`;
 }
 
 /** `guidance`: what a person said about the last eval's answers, for a regenerated eval. */
@@ -111,18 +143,19 @@ export async function writeCases(input: { bundle: TaskBundle; complete: Complete
   const seen = new Set<string>();
   const cases: Case[] = [];
   let dropped = 0;
+  const lost = { unreadable: 0, input: 0, expected: 0, repeat: 0 };
   const tools = new Set((bundle.tools ?? []).map(tool => tool.name));
   const add = (raw: { input?: unknown; expected?: unknown; kind?: unknown; toolResults?: unknown }, origin: "example" | "written") => {
     const values = inputFor(raw.input, names);
     const fingerprint = JSON.stringify(values && Object.entries(values).map(([key, value]) => [key, value.trim().toLowerCase()]));
-    if (!values || seen.has(fingerprint)) { dropped++; return; }
+    if (!values || seen.has(fingerprint)) { dropped++; if (origin === "written") lost[values ? "repeat" : "input"]++; return; }
     let expected: unknown;
     if (raw.expected !== undefined) {
       const fit = expectedFor(bundle, raw.expected);
       // The agent's example keeps its input when its answer does not fit; a written case without a fitting answer is useless.
       if (fit.ok) expected = fit.value;
-      else if (origin === "written") { dropped++; return; }
-    } else if (origin === "written") { dropped++; return; }
+      else if (origin === "written") { dropped++; lost.expected++; return; }
+    } else if (origin === "written") { dropped++; lost.expected++; return; }
     seen.add(fingerprint);
     const count = cases.filter(item => item.origin === origin).length + 1;
     const kind: CaseKind | undefined = origin === "written" ? (KINDS.includes(raw.kind as CaseKind) ? raw.kind as CaseKind : "typical") : undefined;
@@ -136,18 +169,21 @@ export async function writeCases(input: { bundle: TaskBundle; complete: Complete
   // A prompt without placeholders has one possible input; writing more would only repeat it.
   const wanted = names.length ? input.count ?? WRITTEN_CASES : 0;
   if (wanted > 0) {
-    // One more request when the first answer gives too few usable cases.
-    for (let attempt = 0; attempt < 2 && cases.filter(item => item.origin === "written").length < wanted; attempt++) {
+    // WRITER_BATCH cases a call, and one call more when the replies give too few usable cases.
+    const calls = Math.ceil(wanted / WRITER_BATCH) + 1;
+    for (let call = 0; call < calls && cases.filter(item => item.origin === "written").length < wanted; call++) {
       const missing = wanted - cases.filter(item => item.origin === "written").length;
-      const text = await input.complete({ system: WRITER_SYSTEM, prompt: writerPrompt(bundle, names, missing, input.guidance) });
-      for (const raw of parseCases(text)) {
+      const text = await input.complete({ system: WRITER_SYSTEM, prompt: writerPrompt(bundle, names, Math.min(missing, WRITER_BATCH), input.guidance, cases.filter(item => item.origin === "written").map(item => item.input)) });
+      const parsed = parseCases(text);
+      if (!parsed.length && !/"cases"\s*:\s*\[\s*\]/.test(text)) lost.unreadable++;
+      for (const raw of parsed) {
         if (cases.filter(item => item.origin === "written").length >= wanted) break;
         add(raw && typeof raw === "object" ? raw as { input?: unknown; expected?: unknown; kind?: unknown; toolResults?: unknown } : {}, "written");
       }
     }
   } else if (!names.length && !cases.length) cases.push({ id: "example-1", input: {}, origin: "example" });
 
-  return { cases, question: input.labelCheck ? labelCheck(bundle, cases) : null, dropped };
+  return { cases, question: input.labelCheck ? labelCheck(bundle, cases) : null, dropped, wanted, lost };
 }
 
 const shorten = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);

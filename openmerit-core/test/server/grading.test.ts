@@ -46,8 +46,8 @@ test("a job waits on its label check across a restart, then a person compares a 
     const asking = await waitFor(result, value => value.data.status === "needs_input");
     assert.deepEqual((asking.data.questions as { id: string }[]).map(question => question.id), ["label_example-7"]);
     assert.match(asking.text, /Where is my invoice for March\?/);
-    // The writer asks for 12 cases, gets 2, and asks once more for the other 10.
-    assert.deepEqual(models.calls.map(call => call.ticket), ["writer:12", "writer:10"], "nothing is measured before the label check");
+    // The fake writer always gives the same 2 cases, so after the first call every batch only repeats them.
+    assert.deepEqual(models.calls.map(call => call.ticket), ["writer:4", "writer:4", "writer:4", "writer:4"], "nothing is measured before the label check; the writer asks 4 cases a call, and one call more when too few are usable");
 
     await crash(app);
     app = await startApp({ models, env: app.env, storage: app.storage, enginePort: app.enginePort });
@@ -71,7 +71,7 @@ test("a job waits on its label check across a restart, then a person compares a 
     assert.deepEqual(measured.edit.edits.map(edit => [edit.before, edit.after]), [['const MODEL = "gpt-5.4";', `const MODEL = "${measured.pick!.model}";`]]);
     assert.ok(models.calls.some(call => call.ticket === "Where is my invoice for March?"), "the labelled case is measured");
     assert.ok(Object.keys(WRITTEN).every(ticket => models.calls.some(call => call.ticket === ticket)), "both written cases are measured");
-    assert.equal(writerCalls(models).length, 2, "the restart writes no new cases");
+    assert.equal(writerCalls(models).length, 4, "the restart writes no new cases");
 
     // OpenRouter calls carry OpenMerit's key. Try this model runs no model off the catalogue, so the customer's endpoint waits for a search.
     assert.ok(models.calls.every(call => call.auth === "Bearer or-test-key"));
@@ -115,7 +115,7 @@ test("a job waits on its label check across a restart, then a person compares a 
     const first = listed.find(run => run.id === jobId);
     assert.deepEqual(first?.result && [first.result.status, first.result.model, first.result.from], ["picked", measured.pick!.model, "openai/gpt-5.4"]);
     assert.deepEqual([first?.askedBy, listed.find(run => run.kind === "watch")?.askedBy], ["claude-code", null]);
-    assert.equal(writerCalls(models).length, 2, "the watch job writes no new cases");
+    assert.equal(writerCalls(models).length, 4, "the watch job writes no new cases");
     // The watch run searches every model, the customer's fine-tune among them, three times on every case.
     const watchId = runs.body.find(run => run.kind === "watch")!.id;
     const watched = await agent().api<{ pick: { total: number }; kind?: string; candidates: { model: string; inCatalogue: boolean; funding: string; stage: string }[]; spend: Result["spend"] }>(`/api/runs/${watchId}`);

@@ -9,7 +9,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { loadCatalogue } from "../catalogue/catalogue.ts";
 import {
   applyLabelCheck, BudgetRefused, CandidateUnavailable, completeWith, createClient, createMeasure, exactMatch, graderFor, needsJudge, jsonSchema, judge,
-  labelMatch, LABEL_CHECK_QUESTION, DEFAULT_MAX_TURNS, flow, invalidCases, MemoryLedger, stepChecksFor, checksBasedOn, writeCases, type Case, type EndpointConfig, type Ledger, type TaskBundle,
+  labelMatch, LABEL_CHECK_QUESTION, shortfallNote, DEFAULT_MAX_TURNS, flow, invalidCases, MemoryLedger, stepChecksFor, checksBasedOn, writeCases, type Case, type EndpointConfig, type Ledger, type TaskBundle,
 } from "./index.ts";
 
 const LABELS: Record<string, string> = { "I was charged twice": "billing", "The app crashes on login": "technical", "Where is my parcel?": "shipping" };
@@ -493,6 +493,37 @@ test("the case writer puts the examples first, drops written cases that do not f
   assert.deepEqual(written.question?.options?.map(option => option.value), ["written-1", "written-2"]);
   const kept = applyLabelCheck(written.cases, ["written-2"]);
   assert.deepEqual(kept.map(item => [item.id, item.approved]), [["example-1", undefined], ["example-2", undefined], ["written-2", true]]);
+});
+
+test("the case writer asks a few cases per call, so a reply cut off loses only its own, keeps list inputs as JSON, and says why it gave fewer", async () => {
+  const asked: number[] = [], prompts: string[] = [];
+  const replies = [
+    '{"cases": [{"input": {"ticket": "Where is my', // cut off at the token limit
+    JSON.stringify({ cases: [
+      { input: { ticket: ["Charged twice", "and again"] }, expected: "billing" },
+      { input: { ticket: "Card declined" }, expected: "billing" },
+      { input: { ticket: "App freezes" }, expected: "technical" },
+      { input: { ticket: "Invoice missing" }, expected: "billing" },
+    ] }),
+    JSON.stringify({ cases: [
+      { input: { ticket: "Card declined" }, expected: "billing" }, // a repeat
+      { input: { ticket: "No sound" } }, // no expected answer
+      { input: { ticket: "Export is slow" }, expected: "technical" },
+      { input: { ticket: "Wrong VAT" }, expected: "billing" },
+    ] }),
+    JSON.stringify({ cases: ["Sync fails", "Refund late", "Login loops", "Upload stuck"].map((ticket, index) => ({ input: { ticket }, expected: index % 2 ? "billing" : "technical" })) }),
+  ];
+  const written = await writeCases({ bundle: { ...bundle, examples: [] }, count: 12, complete: async ({ prompt }) => { prompts.push(prompt); asked.push(Number(/Write (\d+) cases/.exec(prompt)![1])); return replies[asked.length - 1] ?? ""; } });
+  assert.doesNotMatch(prompts[1]!, /Inputs already written/, "a cut-off reply added nothing to list");
+  assert.match(prompts[2]!, /Inputs already written; write different ones, not repeats:[^]*Card declined/);
+  assert.deepEqual(asked, [4, 4, 4, 4], "never more than WRITER_BATCH a call, and one call more than 12 needs");
+  const cases = written.cases.filter(item => item.origin === "written");
+  assert.equal(cases.length, 10);
+  assert.equal(cases[0]!.input.ticket, '["Charged twice","and again"]');
+  assert.deepEqual(written.lost, { unreadable: 1, input: 0, expected: 1, repeat: 1 });
+  assert.equal(shortfallNote(written), "The case writer gave 10 usable cases of the 12 asked for: 1 reply was not readable JSON, as when a reply is cut off, 1 case had no expected answer that fits the output, 1 case repeated another. Fewer cases make the result less certain; run the task again to write them again.");
+  assert.equal(shortfallNote({ ...written, wanted: 10 }), null, "no note when it gave all it was asked for");
+  assert.equal(shortfallNote({ ...written, cases: [], wanted: 0 }), null, "a prompt without placeholders asks for none");
 });
 
 test("a trace case is sent as its recorded messages in one call, and graded by parity with the recorded answer", async () => {

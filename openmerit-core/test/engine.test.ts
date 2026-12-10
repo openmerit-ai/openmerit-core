@@ -432,6 +432,19 @@ test("Try this model tries cheaper models in turn, once each, until one matches 
   assert.equal(capped.of("down").status, "unavailable");
 });
 
+test("Try this model needs no screen, so it tries a model on fewer items than a search screens on", async () => {
+  const items = ["i1", "i2", "i3"];
+  const run = (trying: boolean) => evaluateTask({
+    ladder: [{ key: "cheap", price: 1 }], strength: () => 1, items, repeats: 3, baselinePrice: 10,
+    sample: pool => pool,
+    ...(trying ? { trying: { order: [{ key: "cheap", price: 1 }], max: 3, confirm: async () => true as const } } : {}),
+    measure: async (option: Rung | null, ids: readonly string[] | null) => ({ items: Object.fromEntries(ids!.map(id => [id, true])), costUsd: ids!.length * (option ? 0.001 : 0.01) }),
+  });
+  assert.equal((await run(false)).status, "too_few_reliable", "a search screens on SAMPLE_SIZE items");
+  const tried = await run(true);
+  assert.deepEqual([tried.status, tried.top.map(item => item.option.key)], ["ranked", ["cheap"]]);
+});
+
 test("Try this model's order: models the catalogue rates as capable as the current one, cheapest first, then the rest, most capable first", () => {
   const options = [
     { key: "weak-cheap", eci: 100, price: 0.1 }, { key: "equal-dear", eci: 150, price: 3 }, { key: "strong-mid", eci: 170, price: 1 },

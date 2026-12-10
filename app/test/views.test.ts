@@ -258,9 +258,10 @@ test("a run whose current model could not run reads as failed, offers Run again 
   assert.match(shown, /Run again/);
   assert.doesNotMatch(shown, /no switch|keep the model in use now/);
   assert.equal(runView.title?.(failed), "assess-enrollment: the run did not finish");
-  // A current model that ran and passed too few cases was measured: that stays a verdict.
+  // A current model that ran and passed too few cases was measured, but nothing was compared with it: no verdict either.
   const measured = text(runView.render({ ...failed, baseline: base.baseline, fixes: [] }, page(me)));
-  assert.match(measured, /assess-enrollment: no switch/);
+  assert.match(measured, /assess-enrollment: nothing compared[^]*No code change: no model was compared with the one in use now\./);
+  assert.doesNotMatch(measured, /no switch|keep the model in use now/);
 });
 
 const claims: Project = { id: "default", name: "Claims", createdAt: "2026-10-01T09:00:00Z", tasks: 4, endpoints: 2, repos: [] };

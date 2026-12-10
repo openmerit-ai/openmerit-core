@@ -18,7 +18,7 @@
 // structurally and step failures are told apart by their names.
 import { createHash } from "node:crypto";
 import { Loop } from "@rivet-dev/workflows";
-import { applyLabelCheck, BudgetRefused, callCost, caseKind, checksBasedOn, completeWith, createClient, createMeasure, flow, graderFor, needsJudge, invalidCases, labelCheck, LABEL_CHECK_QUESTION, writeCases, WRITTEN_CASES, type Case, type Complete, type EndpointConfig, type MeasureResult, type TaskBundle } from "../ranking/index.ts";
+import { applyLabelCheck, BudgetRefused, callCost, caseKind, checksBasedOn, completeWith, createClient, createMeasure, flow, graderFor, needsJudge, invalidCases, labelCheck, LABEL_CHECK_QUESTION, shortfallNote, writeCases, WRITTEN_CASES, type Case, type Complete, type EndpointConfig, type MeasureResult, type TaskBundle } from "../ranking/index.ts";
 import { approvalQuestion, basedOn, baselineResult, byKind, CandidateUnavailable, catalogueIndex, CHALLENGERS, checkAgent, DEFAULT_REPEATS, EndChallengers, evaluateTask, stableSample, ungradableNotice, FINALISTS, floorNote, mergeEvidence, modelResult, newProgress, redact, SAMPLE_SIZE, score, SMALL_EVAL, strongest, taskResult, tryOrder, TRY_MODELS, type AgentRun, type Evaluated, type Catalogue, type CatalogueModel, type Funding, type Ledger, type ModelResult, type ReserveResult, type ResolvedGuardrails, type Settlement, settledUsd } from "../engine/index.ts";
 import { agentBundle, caseEvidence } from "../connectors/agent-bundle.ts";
 import { evalEvidence } from "../connectors/eval-command.ts";
@@ -494,7 +494,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         } else if (approved === null && config.openrouter.apiKey) {
           const index = catalogueIndex(await host.catalogue(s));
           const account = host.account(s, accountId);
-          // The writer answers with all its cases at once, so it gets longer than a ranking call to answer.
+          // The writer answers with several cases a call, so it gets longer than a ranking call to answer.
           const models = createClient(await keysFor(jobId, account, projectId), { fetch, model: model => index.find(model), timeoutMs: 600_000 });
           complete = completeWith(models, { endpoint: OPENROUTER, model: config.models.caseWriter }, jobLedger(account, jobId), `${jobId}/cases`, s.abortSignal);
           count = WRITTEN_CASES;
@@ -504,6 +504,9 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         try {
           made = await writeCases({ bundle: sent, complete, count });
           if (writtenBy && made.cases.some(item => item.origin === "written")) s.state.notices.push(writtenBy);
+          // Fewer cases than asked for, said with why, instead of a run that seems to have measured on too few for no reason.
+          const short = approved === null ? shortfallNote(made) : null;
+          if (short) s.state.notices.push(short);
         } catch (error) {
           if (s.abortSignal.aborted) throw error;
           const notice = `No cases were written (${redact(error instanceof Error ? error.message : String(error)).slice(0, 300)}): the job measures on the bundle's examples only.`;
