@@ -1,6 +1,6 @@
 // Every step of a run a person or a coding agent takes works from either side: a task taken from its first
 // question to the switch through the web app's /api alone, and the same through MCP tools alone, where only
-// what needs a person, grades and the switch, waits on the confirm page.
+// what needs a person, grades, accepting an eval and the switch, waits on the confirm page. An eval draft is reviewed from either side too.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bundle, caller, CLERK, fakeModels, pairGrade, startApp, stop, subscribe, waitFor } from "./helpers.ts";
@@ -88,5 +88,47 @@ test("a run goes from its label check to the switch through the web app alone, t
     assert.equal(graded.data.status, "done", graded.text);
     assert.equal((await person.api(`/api/runs/${handoff}/decision`, { method: "POST", body: JSON.stringify({ approved: false }) })).status, 200);
     assert.match((await person.tool("openmerit_tasks", {})).text, /handoff classifier[^\n]*declined/, "the agent sees the decision made in the app");
+
+    // An eval is reviewed from either side too: the app opens a draft, the agent saves an edit to it, the app edits
+    // further, and the agent's accept waits for the person to confirm the draft as it stood when the agent asked.
+    type Eval = { accepted: { version: number; cases: { id: string; expected?: unknown }[]; source: string }; draft: { at: string; spec: Record<string, unknown>; cases: { id: string; expected?: unknown }[] } | null };
+    const taskId = (await person.api<{ id: string; name: string }[]>("/api/tasks")).body.find(task => task.name === "agent classifier")!.id;
+    const evalUrl = `/api/tasks/${taskId}/eval`;
+    const v1 = (await person.api<Eval>(evalUrl)).body.accepted;
+    assert.equal((await person.api(`${evalUrl}/revise`, { method: "POST" })).status, 200);
+    const read = await person.tool("openmerit_eval", { task_id: taskId });
+    const draft = read.data.draft as NonNullable<Eval["draft"]>;
+    assert.match(read.text, new RegExp(`A draft of version ${v1.version + 1} waits for review \\(opened to revise\\)`), read.text);
+    const dropped = draft.cases[0]!.id, trimmed = draft.cases.slice(1);
+    const saved = await person.tool("openmerit_eval_draft", { task_id: taskId, action: "save", spec: draft.spec, cases: trimmed, base: draft.at });
+    assert.equal(saved.isError, false, saved.text);
+    assert.equal((await person.tool("openmerit_eval_draft", { task_id: taskId, action: "save", cases: draft.cases, base: draft.at })).isError, true, "a save on the copy the agent read before is refused");
+    const inApp = (await person.api<Eval>(evalUrl)).body.draft!;
+    assert.deepEqual(inApp.cases.map(item => item.id), trimmed.map(item => item.id), "the app shows the agent's save");
+    const fixed = inApp.cases.map((item, index) => (index === 0 ? { ...item, expected: "account" } : item));
+    assert.equal((await person.api(`${evalUrl}/draft`, { method: "PUT", body: JSON.stringify({ spec: inApp.spec, cases: fixed, base: inApp.at }) })).status, 200);
+    const appSaved = (await person.tool("openmerit_eval", { task_id: taskId })).data.draft as NonNullable<Eval["draft"]>;
+    // An accept takes the saved draft, which the person can read in the app, never cases only the agent has.
+    const unsaved = await person.tool("openmerit_eval_draft", { task_id: taskId, action: "accept", cases: draft.cases, base: appSaved.at });
+    assert.equal(unsaved.isError, true, unsaved.text);
+    assert.equal((await person.tool("openmerit_eval_draft", { task_id: taskId, action: "accept", base: draft.at })).isError, true, "an accept of an outdated copy is refused before it reaches the person");
+    // A save after the agent asked makes its accept fail when confirmed: the person never saw that draft.
+    const outdated = await person.tool("openmerit_eval_draft", { task_id: taskId, action: "accept", base: appSaved.at });
+    assert.equal((await person.api(`${evalUrl}/draft`, { method: "PUT", body: JSON.stringify({ base: appSaved.at }) })).status, 200);
+    await confirm(outdated);
+    const refused = await person.tool("openmerit_confirmation", { confirmation_id: (outdated.data.confirmation as { id: string }).id });
+    assert.equal((refused.data.confirmation as { status: string }).status, "failed", refused.text);
+    const current = (await person.tool("openmerit_eval", { task_id: taskId })).data.draft as NonNullable<Eval["draft"]>;
+    const held = await person.tool("openmerit_eval_draft", { task_id: taskId, action: "accept", base: current.at });
+    assert.equal((await person.api<Eval>(evalUrl)).body.accepted.version, v1.version, "nothing is accepted until the person confirms");
+    await confirm(held);
+    const v2 = (await person.api<Eval>(evalUrl)).body;
+    assert.deepEqual([v2.accepted.version, v2.accepted.source, v2.draft], [v1.version + 1, "app", null]);
+    assert.ok(!v2.accepted.cases.some(item => item.id === dropped), "the case the agent removed stays removed");
+    assert.equal(v2.accepted.cases[0]!.expected, "account", "and the app's fix is accepted");
+    // The other way: the agent opens a draft and the app discards it, which the agent sees.
+    assert.equal((await person.tool("openmerit_eval_draft", { task_id: taskId, action: "revise" })).isError, false);
+    assert.equal((await person.api(`${evalUrl}/draft`, { method: "DELETE" })).status, 200);
+    assert.equal((await person.tool("openmerit_eval", { task_id: taskId })).data.draft, null);
   } finally { await stop(app); await models.close(); }
 });
