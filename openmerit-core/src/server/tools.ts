@@ -61,7 +61,7 @@ export const TOOLS = [
   },
   {
     name: "openmerit_confirmation", title: "OpenMerit: a confirmation's outcome",
-    description: "Whether the user confirmed a critical request another tool held for them (a higher budget, grades, a decision on a switch), and its outcome, such as the job a confirmed run started. You cannot confirm it: only the user can, on the page the holding tool linked to.",
+    description: "Whether the user confirmed a critical request another tool held for them (a higher budget, grades, accepting an eval, a decision on a switch), and its outcome, such as the job a confirmed run started. You cannot confirm it: only the user can, on the page the holding tool linked to.",
     inputSchema: { type: "object", required: ["confirmation_id"], additionalProperties: false, properties: { confirmation_id: string } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -82,15 +82,27 @@ export const TOOLS = [
   },
   {
     name: "openmerit_tasks", title: "OpenMerit: tasks",
-    description: "Lists the account's tasks with their ids and watch state, and the results that finished since the last session. A task is watching (OpenMerit re-runs it when the model catalogue changes), idle (no openmerit_recommend call for a while; the next one resumes it), frozen (a watch guardrail keeps its validated model), review (its eval waits for the user to review it in the app; no runs until then) or retired.",
+    description: "Lists the account's tasks with their ids and watch state, and the results that finished since the last session. A task is watching (OpenMerit re-runs it when the model catalogue changes), idle (no openmerit_recommend call for a while; the next one resumes it), frozen (a watch guardrail keeps its validated model), review (its eval has a draft for the user to review, with openmerit_eval_draft or in the app; no runs until then) or retired.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: "openmerit_eval", title: "OpenMerit: a task's eval",
-    description: "A task's accepted eval: its version, the spec the judge checks each case on, and its cases. OpenMerit keeps it; it stays as accepted until the task changes or the user revises it in the app. Use it to show the user what their task is measured on.",
+    description: "A task's accepted eval: its version, the spec the judge checks each case on, and its cases, and the draft under review when there is one, with its at time. OpenMerit keeps it; it stays as accepted until the task changes or the user revises it, here with openmerit_eval_draft or in the app. Use it to show the user what their task is measured on.",
     inputSchema: { type: "object", required: ["task_id"], additionalProperties: false, properties: { task_id: string } },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "openmerit_eval_draft", title: "OpenMerit: review a task's eval draft",
+    description: "Reviews a task's eval as the app's Eval tab does, so the user can review it with you, in the app, or switch between the two. action revise opens a draft of the accepted eval; the task's runs and watch wait until it is accepted or discarded. save replaces the draft's spec and cases with the ones you send. accept makes the saved draft the next version, once the user confirms it on the page this tool links to; then call openmerit_confirmation. Save your changes first: accept takes no spec or cases. discard drops a draft revise opened; a changed task's draft cannot be discarded. Read the draft with openmerit_eval first and send its at as base, so a save someone made meanwhile refuses yours. cases is the whole list: keep each case's id and origin, edit its input or expected answer, and leave a case out to remove it.",
+    inputSchema: { type: "object", required: ["task_id", "action"], additionalProperties: false, properties: {
+      task_id: string,
+      action: { type: "string", enum: ["revise", "save", "accept", "discard"] },
+      spec: { type: "object", description: "save: the draft's spec as openmerit_eval returns it. Default: the draft's" },
+      cases: { type: "array", items: { type: "object" }, description: "save: every case, as openmerit_eval returns them. Default: the draft's" },
+      base: { type: "string", description: "save and accept: the draft's at as openmerit_eval returned it" },
+    } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: "openmerit_report", title: "OpenMerit: a run's full report",

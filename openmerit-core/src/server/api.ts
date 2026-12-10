@@ -93,6 +93,21 @@ function evalProblem(bundle: TaskBundle, spec: unknown, cases: unknown): string 
 }
 
 /**
+ * A reviewer's save or accept of a task's eval draft, from the app or a coding agent: input's spec and cases, or the
+ * draft's, checked against the task's output shape (a changed task's, for its draft), and base, the draft's `at` the
+ * reviewer saw.
+ */
+export async function draftEdit(client: AppDeps["client"], accountId: string, taskId: string, view: EvalView | null, input: Json | null, by: string): Promise<{ ok: true; edit: { taskId: string; spec: EvalSpec; cases: Case[]; by: string; base: string | null } } | { ok: false; status: 400 | 409; error: string }> {
+  const bundle = (await client.task.get([accountId, taskId]).info()).bundle;
+  if (!view?.draft || !bundle) return { ok: false, status: 409, error: "This eval has no draft: revise it to open one." };
+  const target = view.draft.output ? { ...bundle, output: view.draft.output } : bundle;
+  const spec = (input?.spec ?? view.draft.spec) as EvalSpec, cases = (input?.cases ?? view.draft.cases) as Case[];
+  const problem = evalProblem(target, spec, cases);
+  if (problem) return { ok: false, status: 400, error: problem };
+  return { ok: true, edit: { taskId, spec: redactBundle(specOf(spec as TaskBundle)), cases: redactBundle(cases), by, base: typeof input?.base === "string" ? input.base : null } };
+}
+
+/**
  * A task's eval command as the coding agent sent it (`command`, `root`, `cwd`, `env`, `threshold`, `timeoutSeconds`),
  * checked: root is an existing absolute directory on this server's machine, and env names are variable names.
  */
@@ -284,16 +299,16 @@ export function apiRoutes(deps: AppDeps) {
         return discarded.ok ? json(200, await evalOf(row.id)) : error(409, discarded.error);
       }
       if (action !== "PUT draft" && action !== "POST accept") return error(405, "Use POST revise, PUT draft, DELETE draft or POST accept.");
-      const view = await evalOf(row.id);
       const input = await body(request);
-      const bundle = (await client.task.get([who.accountId, row.id]).info()).bundle;
-      if (!view?.draft || !bundle) return error(409, "This eval has no draft. Choose Revise eval first.");
-      // A changed task's draft is checked against its new output shape.
-      const target = view.draft.output ? { ...bundle, output: view.draft.output } : bundle;
-      const spec = (input?.spec ?? view.draft.spec) as EvalSpec, cases = (input?.cases ?? view.draft.cases) as Case[];
-      const problem = evalProblem(target, spec, cases);
-      if (problem) return error(400, problem);
-      const edit = { taskId: row.id, spec: redactBundle(specOf(spec as TaskBundle)), cases: redactBundle(cases), by: who.userId, base: typeof input?.base === "string" ? input.base : null };
+      if (action === "POST accept") {
+        // A token, such as a self-hosted server's, accepts only once a person confirms, as through openmerit_eval_draft,
+        // and only the saved draft, which the person can read.
+        if (!confirmed && !who.person && (input?.spec !== undefined || input?.cases !== undefined)) return error(400, "Save your changes to the draft first: an accept a person confirms takes the saved draft.");
+        const held = await hold(`Accept the next version of ${row.name}'s eval`, [`Read the draft at ${config.appUrl}/tasks/?task=${encodeURIComponent(row.id)}&tab=eval`, "The task's later runs and watch measure on it"], input); if (held) return held;
+      }
+      const checked = await draftEdit(client, who.accountId, row.id, await account.eval(row.id), input, who.userId);
+      if (!checked.ok) return error(checked.status, checked.error);
+      const { edit } = checked;
       if (action === "PUT draft") {
         const saved = await account.saveEvalDraft(edit);
         return saved.ok ? json(200, await evalOf(row.id)) : error(saved.status, saved.error);

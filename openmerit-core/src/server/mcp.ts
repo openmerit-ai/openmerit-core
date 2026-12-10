@@ -9,10 +9,10 @@ import type { Answers, JobView } from "./actors/job.ts";
 import { confidenceLine, explain, nearMissLine, paybackLine, reasonFor, type Fix, type JobResult } from "../job/report.ts";
 import { agreementLine } from "../eval/loop.ts";
 import type { AppClient } from "./registry.ts";
-import type { TaskBundle } from "../ranking/index.ts";
+import type { Case, TaskBundle } from "../ranking/index.ts";
 import { bundleProblem, DEFAULT_ENVIRONMENT, redactBundle, rerunJob, runTask, startJob, taskIdFor } from "./start.ts";
 import type { Decision, Project } from "./actors/account.ts";
-import { evalCommandSpec, heldReply, HOSTED_EVAL_COMMAND } from "./api.ts";
+import { draftEdit, evalCommandSpec, heldReply, HOSTED_EVAL_COMMAND } from "./api.ts";
 import { estimateLine } from "../job/workflow.ts";
 import { TOOLS } from "./tools.ts";
 
@@ -317,7 +317,7 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
       return item.pick ? ", waiting for a decision" : "";
     };
     const text = tasks.length
-      ? [`${tasks.length} task${tasks.length === 1 ? "" : "s"}:`, ...tasks.map(item => `- ${item.name} [${item.id}] (${inProject(item)}${item.environment}${item.agent ? `, agent ${item.agent}` : ""}): ${item.currentModel}${item.pick ? ` → ${item.pick}` : ""}, ${item.lastRunAt ? `${item.status}, ${item.state}` : "not run yet; ask the user, then call openmerit_recommend with its task_id"}${item.idleSince ? ` since ${item.idleSince.slice(0, 10)}` : ""}${item.status === "running" && item.lastJobId ? `, run ${item.lastJobId} is running or waiting for answers, wherever it started: call openmerit_result with job_id "${item.lastJobId}" to continue it` : ""}${decided(item)}${heads[item.id] ? `, eval v${heads[item.id]!.version}${heads[item.id]!.review ? " (a draft waits for review in the app)" : ""}` : ""}`),
+      ? [`${tasks.length} task${tasks.length === 1 ? "" : "s"}:`, ...tasks.map(item => `- ${item.name} [${item.id}] (${inProject(item)}${item.environment}${item.agent ? `, agent ${item.agent}` : ""}): ${item.currentModel}${item.pick ? ` → ${item.pick}` : ""}, ${item.lastRunAt ? `${item.status}, ${item.state}` : "not run yet; ask the user, then call openmerit_recommend with its task_id"}${item.idleSince ? ` since ${item.idleSince.slice(0, 10)}` : ""}${item.status === "running" && item.lastJobId ? `, run ${item.lastJobId} is running or waiting for answers, wherever it started: call openmerit_result with job_id "${item.lastJobId}" to continue it` : ""}${decided(item)}${heads[item.id] ? `, eval v${heads[item.id]!.version}${heads[item.id]!.review ? " (a draft waits for review: openmerit_eval shows it, openmerit_eval_draft reviews it)" : ""}` : ""}`),
         ready.length ? `Ready since the last session: ${ready.map(item => `${item.id} (${item.status})`).join(", ")}. Call openmerit_result for each.` : "Nothing new since the last session."].join("\n")
       : "No tasks yet. Call openmerit_recommend with a task bundle to start one.";
     return { text, data: { tasks: tasks.map(item => ({ ...item, decision: decisions[item.id] ?? null, eval: heads[item.id] ?? null })), readySinceLastSession: ready } };
@@ -337,11 +337,48 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     const latest = view?.accepted;
     if (!latest) return { text: `${row.name} has no eval yet: its first run writes one.`, data: {}, isError: true };
     const url = `${deps.config.appUrl}/tasks/?task=${encodeURIComponent(taskId)}&tab=eval`;
+    const draft = view.draft;
+    const listed = (cases: Case[]) => cases.map(item => `- ${item.id}: ${JSON.stringify(item.input)} → ${JSON.stringify(item.expected)}`);
     return {
-      text: [`${row.name}'s accepted eval, version ${latest.version}: ${latest.cases.length} cases, measured against ${latest.bar === "criteria" ? "the eval's checks" : "the current model's score"}.${view.draft ? ` A draft of the next version waits for review at ${url}.` : ""}`,
-        `Spec: ${JSON.stringify(latest.spec)}`, ...latest.cases.map(item => `- ${item.id}: ${JSON.stringify(item.input)} → ${JSON.stringify(item.expected)}`)].join("\n"),
-      data: { task_id: taskId, version: latest.version, bar: latest.bar, spec: latest.spec, cases: latest.cases, draft: view.draft !== null, url },
+      text: [`${row.name}'s accepted eval, version ${latest.version}: ${latest.cases.length} cases, measured against ${latest.bar === "criteria" ? "the eval's checks" : "the current model's score"}.`,
+        `Spec: ${JSON.stringify(latest.spec)}`, ...listed(latest.cases),
+        ...(draft ? [`A draft of version ${latest.version + 1} waits for review (${draft.reason === "revise" ? "opened to revise" : `the task's ${draft.changed.join(", ")} changed`}), saved at ${draft.at}. Review it with the user here with openmerit_eval_draft, sending base "${draft.at}", or at ${url}.`,
+          `Draft spec: ${JSON.stringify(draft.spec)}`, ...listed(draft.cases)] : [])].join("\n"),
+      data: { task_id: taskId, version: latest.version, bar: latest.bar, spec: latest.spec, cases: latest.cases, draft: draft && { reason: draft.reason, changed: draft.changed, spec: draft.spec, cases: draft.cases, at: draft.at }, url },
     };
+  }
+  if (name === "openmerit_eval_draft") {
+    const row = typeof args.task_id === "string" ? await account.task(args.task_id) : null;
+    if (!row) return { text: `No task ${String(args.task_id)} in this account. openmerit_tasks lists the task ids.`, data: {}, isError: true };
+    const action = args.action;
+    if (action === "revise") {
+      if (!await account.reviseEval({ taskId: row.id, by: identity.userId })) return { text: `${row.name}'s eval has no accepted version, or a draft is open already: openmerit_eval shows it.`, data: {}, isError: true };
+      const at = (await account.eval(row.id))?.draft?.at ?? null;
+      return { text: `Opened a draft of ${row.name}'s eval: its runs and watch wait until it is accepted or discarded. Change it with action save${at ? ` and base "${at}"` : ""}.`, data: { task_id: row.id, draft: { at } } };
+    }
+    if (action === "discard") {
+      const discarded = await account.discardEvalDraft(row.id);
+      return discarded.ok ? { text: `Discarded the draft of ${row.name}'s eval: the accepted version stays, and runs resume on it.`, data: { task_id: row.id, draft: null } } : { text: discarded.error, data: {}, isError: true };
+    }
+    if (action !== "save" && action !== "accept") return { text: "action is revise, save, accept or discard.", data: {}, isError: true };
+    const view = await account.eval(row.id);
+    if (action === "accept") {
+      // Accepting changes what every later run measures on, so the user confirms it, as they confirm grades. It accepts the
+      // saved draft, which the user can read in the app, and base pins it: a save after this fails the confirmed accept.
+      if (args.spec !== undefined || args.cases !== undefined) return { text: "accept takes the saved draft: save your changes with action save first.", data: {}, isError: true };
+      const draft = view?.draft;
+      if (!draft) return { text: `${row.name}'s eval has no draft to accept: openmerit_eval shows it.`, data: {}, isError: true };
+      if (typeof args.base === "string" && args.base !== draft.at) return { text: `The draft was saved at ${draft.at}, after the copy you read: read it again with openmerit_eval.`, data: {}, isError: true };
+      return hold({ projectId: row.projectId, method: "POST", path: `/api/tasks/${row.id}/eval/accept`, body: { base: draft.at }, checks: "person",
+        title: `Accept version ${view.accepted!.version + 1} of ${row.name}'s eval`,
+        items: [`The draft saved at ${draft.at}: ${draft.cases.length} cases (version ${view.accepted!.version} has ${view.accepted!.cases.length}). Read it at ${deps.config.appUrl}/tasks/?task=${encodeURIComponent(row.id)}&tab=eval`, "The task's later runs and watch measure on it"] });
+    }
+    const checked = await draftEdit(client, identity.accountId, row.id, view, { spec: args.spec, cases: args.cases, base: args.base }, identity.userId);
+    if (!checked.ok) return { text: checked.error, data: {}, isError: true };
+    const saved = await account.saveEvalDraft(checked.edit);
+    if (!saved.ok) return { text: saved.error, data: {}, isError: true };
+    const at = (await account.eval(row.id))?.draft?.at ?? null;
+    return { text: `Saved the draft of ${row.name}'s eval: ${checked.edit.cases.length} cases.${at ? ` Send base "${at}" with the next save or accept.` : ""}`, data: { task_id: row.id, draft: { at, cases: checked.edit.cases.length } } };
   }
   if (name === "openmerit_retire") {
     const row = typeof args.task_id === "string" ? await account.task(args.task_id) : null;
@@ -420,7 +457,7 @@ export async function handleMcp(request: Request, deps: McpDeps): Promise<Respon
       const brief = identity ? await sessionBrief(deps, identity) : [];
       replies.push(rpc(id, { result: {
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "openmerit", title: "OpenMerit", version: VERSION },
-        instructions: ["OpenMerit finds cheaper models that do a task at least as well as the current one, measured on cases from the task. Send a task bundle with openmerit_recommend, relay every question openmerit_result returns to the user, and ask before applying an edit. A budget, grades and a decision on a switch need the user's confirmation on the page OpenMerit links.", ...brief].join("\n"),
+        instructions: ["OpenMerit finds cheaper models that do a task at least as well as the current one, measured on cases from the task. Send a task bundle with openmerit_recommend, relay every question openmerit_result returns to the user, and ask before applying an edit. A budget, grades, accepting an eval and a decision on a switch need the user's confirmation on the page OpenMerit links.", ...brief].join("\n"),
       } }));
     } else if (method === "ping") replies.push(rpc(id, { result: {} }));
     else if (method === "tools/list") replies.push(rpc(id, { result: { tools: TOOLS } }));
