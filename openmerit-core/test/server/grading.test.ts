@@ -40,6 +40,15 @@ test("a job waits on its label check across a restart, then a person compares a 
     assert.equal(more.length, 0);
     assert.deepEqual([called!.distinct_id, called!.api_key], ["user_r", "phc_test"]);
     assert.deepEqual({ ...called!.properties, duration_ms: typeof called!.properties.duration_ms }, { interface: "mcp", tool: "openmerit_recommend", client: "claude-code", ok: true, duration_ms: "number", account_id: "org_run" });
+    // Feedback is the one event with the agent's own text: redacted, with the tool, client and organization it came from.
+    const feedback = await agent().tool("openmerit_feedback", { message: "The estimate said 3 minutes; my key sk-live-abcdef123456 was not asked for.", tool: "openmerit_recommend" }, { "mcp-session-id": session });
+    assert.deepEqual([feedback.isError, feedback.data.status], [false, "sent"], feedback.text);
+    const [sent] = await waitFor(async () => events("mcp_feedback"), found => found.length > 0, 10_000);
+    assert.deepEqual([sent!.distinct_id, sent!.properties], ["user_r", { interface: "mcp", message: "The estimate said 3 minutes; my key [redacted] was not asked for.", tool: "openmerit_recommend", client: "claude-code", account_id: "org_run" }]);
+    assert.ok((await agent().rpc("tools/list")).body.result?.tools?.some(tool => tool.name === "openmerit_feedback"), "listed where PostHog is configured");
+    assert.equal((await agent().tool("openmerit_feedback", { message: "x", tool: "openmerit_nope" })).isError, true, "tool names one of OpenMerit's tools");
+    assert.equal((await agent().tool("openmerit_feedback", { message: " " })).isError, true, "an empty message is refused");
+    assert.equal(events("mcp_feedback").length, 1, "a refused call sends nothing");
 
     const result = () => agent().tool("openmerit_result", { job_id: jobId });
     // The example without an answer is asked about; the written cases are not: a person grades the trial's answers instead.
