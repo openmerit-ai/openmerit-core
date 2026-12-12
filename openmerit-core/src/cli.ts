@@ -8,7 +8,7 @@ const started = Date.now();
 const [command = "help", ...rest] = process.argv.slice(2);
 const log = (line: string) => process.stderr.write(`${line}\n`);
 /** The commands for the server's MCP tools (tool-cli.ts), which print their own help. test/server/cli.test.ts checks them against the tools. */
-const TOOL_COMMAND_NAMES = ["recommend", "result", "answer", "confirmation", "eval-command", "tasks", "eval", "eval-draft", "report", "retire"];
+const TOOL_COMMAND_NAMES = ["recommend", "result", "answer", "confirmation", "eval-command", "tasks", "eval", "eval-draft", "report", "retire", "feedback"];
 const ownHelp = TOOL_COMMAND_NAMES.includes(command);
 const isHelp = command === "help" || command === "--help" || command === "-h" || (!ownHelp && (rest.includes("--help") || rest.includes("-h")));
 const isVersion = command === "--version" || command === "-v" || command === "version";

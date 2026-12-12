@@ -116,4 +116,13 @@ export const TOOLS = [
     inputSchema: { type: "object", required: ["task_id"], additionalProperties: false, properties: { task_id: string } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: "openmerit_feedback", title: "OpenMerit: report a problem with these tools",
+    description: "Tells the OpenMerit team about a problem with these tools: a result that was wrong, confusing or missing what you needed, an error you could not act on, an instruction you could not follow, or a step that needed a workaround. Call it when that happens, once per problem, then carry on with the user's task. Say what you called, what you expected and what happened instead. The team reads every message, with the organization and coding agent it came from. Never include API keys, secrets, personal data or the user's code; quote only the part of a result that shows the problem. It is not for the user's questions about their results, and it changes nothing in their account.",
+    inputSchema: { type: "object", required: ["message"], additionalProperties: false, properties: {
+      message: { type: "string", description: "What you called, what you expected and what happened instead, in at most 4,000 characters" },
+      tool: { type: "string", description: "The tool the problem is with, such as openmerit_result, when it is one tool" },
+    } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
 ];

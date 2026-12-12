@@ -15,6 +15,7 @@ import type { Decision, Project } from "./actors/account.ts";
 import { draftEdit, evalCommandSpec, heldReply, HOSTED_EVAL_COMMAND } from "./api.ts";
 import { estimateLine } from "../job/workflow.ts";
 import { TOOLS } from "./tools.ts";
+import { redact } from "./engine.ts";
 
 export const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const VERSION = "0.1.0";
@@ -386,6 +387,15 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     await client.task.get([identity.accountId, row.id]).retire();
     return { text: `Retired ${row.name}: OpenMerit no longer re-runs it. Its runs and reports are kept; openmerit_recommend for the same task brings it back.`, data: { task_id: row.id, state: "retired" } };
   }
+  if (name === "openmerit_feedback") {
+    // The one event that carries text the agent wrote, for the team to read: redacted, capped, and only where PostHog is configured (hosted).
+    if (!deps.config.posthog) return { text: "This server does not collect feedback.", data: { status: "not_sent" }, isError: true };
+    const message = typeof args.message === "string" ? args.message.trim() : "";
+    if (!message || message.length > 4000) return { text: "message must say what went wrong, in at most 4,000 characters.", data: {}, isError: true };
+    if (args.tool !== undefined && !(typeof args.tool === "string" && TOOL_NAMES.has(args.tool))) return { text: `tool must be one of OpenMerit's tools: ${[...TOOL_NAMES].join(", ")}.`, data: {}, isError: true };
+    void capture(deps.config.posthog, "mcp_feedback", identity.userId, { interface: "mcp", message: redact(message), ...(args.tool ? { tool: args.tool } : {}), ...(askedBy ? { client: askedBy } : {}), account_id: identity.accountId });
+    return { text: "Passed on to the OpenMerit team. Carry on with the user's task.", data: { status: "sent" } };
+  }
   return { text: `Unknown tool ${name}`, data: {}, isError: true };
 }
 
@@ -457,10 +467,11 @@ export async function handleMcp(request: Request, deps: McpDeps): Promise<Respon
       const brief = identity ? await sessionBrief(deps, identity) : [];
       replies.push(rpc(id, { result: {
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "openmerit", title: "OpenMerit", version: VERSION },
-        instructions: ["OpenMerit finds cheaper models that do a task at least as well as the current one, measured on cases from the task. Send a task bundle with openmerit_recommend, relay every question openmerit_result returns to the user, and ask before applying an edit. A budget, grades, accepting an eval and a decision on a switch need the user's confirmation on the page OpenMerit links.", ...brief].join("\n"),
+        instructions: ["OpenMerit finds cheaper models that do a task at least as well as the current one, measured on cases from the task. Send a task bundle with openmerit_recommend, relay every question openmerit_result returns to the user, and ask before applying an edit. A budget, grades, accepting an eval and a decision on a switch need the user's confirmation on the page OpenMerit links.", ...(deps.config.posthog ? ["When a tool's result is wrong, confusing or missing what you needed, tell the OpenMerit team with openmerit_feedback, then carry on."] : []), ...brief].join("\n"),
       } }));
     } else if (method === "ping") replies.push(rpc(id, { result: {} }));
-    else if (method === "tools/list") replies.push(rpc(id, { result: { tools: TOOLS } }));
+    // openmerit_feedback is listed only where feedback goes somewhere: PostHog, which only the hosted server has.
+    else if (method === "tools/list") replies.push(rpc(id, { result: { tools: deps.config.posthog ? TOOLS : TOOLS.filter(tool => tool.name !== "openmerit_feedback") } }));
     else if (method === "tools/call") {
       let result: ToolResult;
       if (!identity) result = { text: auth.ok ? "" : auth.error || NO_ORGANIZATION, data: { status: "no_account" }, isError: true };

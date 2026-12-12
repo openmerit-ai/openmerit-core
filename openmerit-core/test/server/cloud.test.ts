@@ -34,7 +34,9 @@ describe("the cloud app", () => {
     const init = await signedIn.rpc("initialize", { protocolVersion: "2025-06-18" });
     assert.equal(init.body.result?.protocolVersion, "2025-06-18");
     const tools = await signedIn.rpc("tools/list");
-    assert.deepEqual(tools.body.result?.tools?.map(tool => tool.name), ["openmerit_recommend", "openmerit_result", "openmerit_answer", "openmerit_confirmation", "openmerit_eval_command", "openmerit_tasks", "openmerit_eval", "openmerit_eval_draft", "openmerit_report", "openmerit_retire"]);
+    assert.deepEqual(tools.body.result?.tools?.map(tool => tool.name), ["openmerit_recommend", "openmerit_result", "openmerit_answer", "openmerit_confirmation", "openmerit_eval_command", "openmerit_tasks", "openmerit_eval", "openmerit_eval_draft", "openmerit_report", "openmerit_retire"], "without PostHog, openmerit_feedback is not listed");
+    const unsent = await signedIn.tool("openmerit_feedback", { message: "openmerit_result never said when to check again" });
+    assert.deepEqual([unsent.isError, unsent.data.status], [true, "not_sent"], "and a call anyway, as the CLI makes, sends nothing");
 
     const noOrganization = await caller(app, "test:user_b").tool("openmerit_tasks", {});
     assert.equal(noOrganization.isError, true);

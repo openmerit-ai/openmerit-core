@@ -1,6 +1,7 @@
 // Product analytics: one PostHog event per fact, posted with plain fetch. Fire-and-forget: it never
 // throws and gives up after 2 s. Without a token (POSTHOG_PROJECT_TOKEN) it sends nothing.
-// Events carry only enums, counts, durations and IDs: never prompts, bundles, keys or error text.
+// Events carry only enums, counts, durations and IDs: never prompts, bundles, keys or error text. The one
+// exception is mcp_feedback (mcp.ts), the message a coding agent writes for the team, redacted.
 import { randomUUID } from "node:crypto";
 import type { PostHogConfig } from "./config.ts";
 
