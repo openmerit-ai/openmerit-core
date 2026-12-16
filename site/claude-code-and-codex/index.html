@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OpenMerit is an MCP server for Claude Code and Codex. Ask your coding agent to find a cheaper model for a call in your app, and it runs the same eval-backed workflow as the CLI.">
+  <meta name="description" content="OpenMerit is an MCP server for Claude Code and Codex. Ask your coding agent to find a cheaper model for a call in your app: it sends the task, relays OpenMerit's questions and applies the switch you approve.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#171915" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Compare and pick LLMs for your app from inside Claude Code or Codex">
-  <meta property="og:description" content="OpenMerit is an MCP server for Claude Code and Codex. Ask your coding agent to find a cheaper model for a call in your app, and it runs the same eval-backed workflow as the CLI.">
+  <meta property="og:description" content="OpenMerit is an MCP server for Claude Code and Codex. Ask your coding agent to find a cheaper model for a call in your app: it sends the task, relays OpenMerit's questions and applies the switch you approve.">
   <meta property="og:url" content="https://openmerit.ai/claude-code-and-codex/">
   <meta property="og:site_name" content="OpenMerit">
   <meta property="og:image" content="https://openmerit.ai/assets/openmerit-og-v3.png">
@@ -31,23 +31,24 @@
   </header>
   <main id="main" class="letter-main compare-page">
     <h1>Compare and pick LLMs for your app from inside Claude Code or Codex</h1>
-    <p class="compare-lede">OpenMerit is an MCP server. <code>openmerit setup</code> registers it with Claude Code and Codex when either CLI is installed. Then you ask your coding agent to find a cheaper model for a call in your app, and it runs the same workflow as the CLI.</p>
+    <p class="compare-lede">OpenMerit is an MCP server. <code>openmerit setup</code> registers it with Claude Code and Codex when either CLI is installed. Then ask your coding agent to find a cheaper model for a call in your app: it reads your code, sends OpenMerit the task, relays OpenMerit&rsquo;s questions to you and applies the switch you approve.</p>
 
 <h2 id="agent">How it works in your agent</h2>
 <ul>
-<li>The <code>openmerit_scout</code> tool returns questions instead of prompting: which task, approve this eval, raise the budget, apply this change. Your agent asks you, then passes your answers back.</li>
-<li>A run started in the terminal can continue in your agent, and the other way round.</li>
-<li><code>openmerit_status</code> and <code>openmerit_history</code> are read-only.</li>
+<li><code>openmerit_recommend</code> starts a job for one task: its prompt, tools, output, examples and where your code names the model.</li>
+<li><code>openmerit_result</code> reports the job, and <code>openmerit_answer</code> passes your answers back. Your agent asks you rather than deciding for you.</li>
+<li>Critical steps, such as raising the budget, grading answers or deciding on a switch, wait until you confirm them in OpenMerit&rsquo;s web app.</li>
+<li>The CLI has one command for each tool, for scripts and agents without MCP.</li>
 </ul>
 
 <h2 id="harness">What powers the reasoning</h2>
-<p>OpenMerit’s harness, built on <a href="https://pi.dev">Pi</a>, reviews the code and writes the evals. It can use your Claude login through Claude Code, a ChatGPT Plus or Pro sign-in for Codex models, or an API key. The evals run on the candidate endpoints you choose, with their own keys.</p>
+<p>Your coding agent reads the code with its own model; OpenMerit doesn&rsquo;t read your repository. On a server you run yourself, OpenMerit writes the test cases with the harness you connect, built on <a href="https://pi.dev">Pi</a>: your Claude login through Claude Code, a ChatGPT Plus or Pro sign-in, or an API key. Candidates run, and text answers are judged, on OpenRouter or your own endpoints, with your keys.</p>
 
 <h2 id="clients">Other MCP clients and OpenMerit Cloud</h2>
-<p>If neither CLI is installed, setup prints the stdio command to register with another client. For OpenMerit Cloud, add <code>https://openmerit.ai/mcp</code> as an HTTP MCP server instead.</p>
+<p>If neither CLI is installed, setup prints the stdio command to register with another client. A client that speaks MCP over HTTP can connect to <code>https://openmerit.ai/mcp</code> for OpenMerit Cloud, or to a self-hosted server&rsquo;s <code>/mcp</code>.</p>
 
 <h2 id="start">Try it</h2>
-<p>Running OpenMerit on your machine is free: <code>npm install -g openmerit</code>, then <code>openmerit setup</code>. For OpenMerit Cloud pricing, <a href="/contact-sales/">contact us</a>.</p>
+<p>Running OpenMerit on your machine is free: <code>npm install -g openmerit</code>, <code>openmerit setup</code>, then <code>openmerit server start</code>. For OpenMerit Cloud pricing, <a href="/contact-sales/">contact us</a>.</p>
     <h2 id="related">Related questions</h2>
     <ul class="compare-related"><li><a href="/vs-routers/">OpenMerit vs LLM routers and gateways</a></li><li><a href="/find-a-cheaper-llm/">How to find a cheaper LLM that works as well as the one your app uses</a></li><li><a href="/evals-from-your-code/">Is there a tool that writes evals from my codebase and tests cheaper models?</a></li><li><a href="/run-locally/">Choose an AI model for your code without your code going through OpenMerit</a></li><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li></ul>
   </main>
