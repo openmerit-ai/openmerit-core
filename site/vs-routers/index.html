@@ -31,14 +31,14 @@
   </header>
   <main id="main" class="letter-main compare-page">
     <h1>OpenMerit vs LLM routers and gateways</h1>
-    <p class="compare-lede">A router or gateway decides at run time: each request goes through it, and it picks or forwards a model for that request. OpenMerit decides ahead of time. It writes an eval for each model call in your code, tests cheaper models against that eval and proposes changing the model name in your code. Your app keeps calling its provider directly, as it does today.</p>
+    <p class="compare-lede">A router or gateway decides at run time: each request goes through it, and it picks or forwards a model for that request. OpenMerit decides ahead of time. Your coding agent describes a model call in your code, OpenMerit writes test cases for it, tests cheaper models on them and proposes changing the model name in your code. Your app keeps calling its provider directly, as it does today.</p>
 
     <h2 id="differences">How they differ</h2>
     <div class="compare-table">
       <table>
         <thead><tr><th scope="col"><span class="sr-only">Question</span></th><th scope="col">Router or gateway</th><th scope="col">OpenMerit</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Where it runs</th><td>In the live request path, on every call</td><td>Outside it. It runs when you start Scout, not when users call your app</td></tr>
+          <tr><th scope="row">Where it runs</th><td>In the live request path, on every call</td><td>Outside it. It runs when you or your coding agent ask it to, not when users call your app</td></tr>
           <tr><th scope="row">What it decides</th><td>A model, and sometimes a provider or reasoning effort, for each request</td><td>One model per task in your code, checked against an eval for that task</td></tr>
           <tr><th scope="row">Evidence for the choice</th><td>The request’s content, benchmarks, prices and usage signals</td><td>Your task’s own eval: cases written from the task your coding agent describes and checked by you, or your repository’s own eval on a self-hosted server</td></tr>
           <tr><th scope="row">If it goes down</th><td>Requests that pass through it are affected</td><td>Nothing changes. Your app already calls the chosen model directly</td></tr>
@@ -63,7 +63,7 @@
 
     <h2 id="run">Two ways to run OpenMerit</h2>
     <ul>
-      <li><strong>On your machine, free</strong>: <code>npm install -g openmerit</code>. A CLI and MCP server for Claude Code and Codex. You use your own keys, there’s no OpenMerit account, and your code goes only to the model provider you choose.</li>
+      <li><strong>On your machine, free</strong>: <code>npm install -g openmerit</code>. Then <code>openmerit server start</code> runs the server on your machine, for Claude Code, Codex and other MCP clients. You use your own keys and there’s no OpenMerit account. Your code stays with your coding agent; test cases go to the model providers you choose.</li>
       <li><strong>OpenMerit Cloud</strong>: connect your coding agent to <code>openmerit.ai/mcp</code>, and OpenMerit runs the code review and the evals for you. For pricing, <a href="/contact-sales/">contact us</a>.</li>
     </ul>
 
