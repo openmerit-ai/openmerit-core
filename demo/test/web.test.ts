@@ -37,7 +37,7 @@ test('pages answer agents that ask for text/markdown with their Markdown version
     const response = await page(accept);
     assert.equal(await response.text(), '# Comparison', accept);
     assert.equal(response.headers.get('content-type'), 'text/markdown; charset=utf-8');
-    assert.equal(response.headers.get('content-signal'), 'search=yes, ai-input=yes, ai-train=no');
+    assert.equal(response.headers.get('content-signal'), 'search=yes, ai-input=yes, ai-train=yes');
     assert.match(response.headers.get('vary') ?? '', /Accept/);
   }
   for (const accept of [undefined, 'text/html,application/xhtml+xml,*/*;q=0.8', 'text/markdown;q=0', 'text/x-markdown']) {
