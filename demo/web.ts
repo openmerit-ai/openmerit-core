@@ -44,7 +44,7 @@ async function negotiatedPage(request: Request, env: WebEnv, path: string): Prom
   response.headers.append('Vary', 'Accept');
   if (markdown && source.ok) {
     response.headers.set('Content-Type', 'text/markdown; charset=utf-8');
-    // The same policy as robots.txt: search and agents may use it, training may not.
+    // The same policy as robots.txt: search, agents and training may use it.
     response.headers.set('Content-Signal', 'search=yes, ai-input=yes, ai-train=yes');
   }
   return response;

@@ -124,14 +124,14 @@ test('sitemap, llms.txt and JSON-LD come from the pages themselves', async () =>
   }
 });
 
-test('robots.txt names the sitemap, allows AI search bots and disallows training bots', async () => {
+test('robots.txt names the sitemap, allows AI search bots and training bots', async () => {
   const robots = await readFile(join(site, 'robots.txt'), 'utf8');
   assert.match(robots, /^Sitemap: https:\/\/openmerit\.ai\/sitemap\.xml$/m);
   for (const bot of ['OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot', 'Perplexity-User', 'Claude-SearchBot', 'Claude-User', 'Googlebot', 'Bingbot', 'Applebot']) {
     assert.match(robots, new RegExp(`User-agent: ${bot}\\nAllow: /`), bot);
   }
   for (const bot of ['GPTBot', 'ClaudeBot', 'Google-Extended', 'Applebot-Extended', 'CCBot']) {
-    assert.match(robots, new RegExp(`User-agent: ${bot}\\nDisallow: /`), bot);
+    assert.match(robots, new RegExp(`User-agent: ${bot}\\nAllow: /`), bot);
   }
-  assert.match(robots, /change its Disallow line to Allow: \//);
+  assert.doesNotMatch(robots, /^Disallow:/m);
 });
