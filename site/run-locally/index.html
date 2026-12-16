@@ -38,31 +38,28 @@
 <li><strong>Your code stays with your coding agent.</strong> The agent reads it as it always does and sends OpenMerit a description of one task: its prompt, tools, examples and where your code names the model. That goes to the server on your machine.</li>
 <li><strong>To the harness you connect</strong>, to write test cases from that description: Anthropic through Claude Code, OpenAI through your ChatGPT sign-in, or your API provider.</li>
 <li><strong>To OpenRouter</strong>, with your own <code>OPENROUTER_API_KEY</code>: cases and answers, to run candidate models and judge text answers, and to write cases when no harness is connected. <strong>To your own endpoints</strong>: cases, on the models you allow.</li>
-<li><strong>On your machine</strong>: tasks, runs and spend in <code>~/.openmerit/server</code>. Endpoint keys are stored encrypted.</li>
-<li><strong>To OpenMerit</strong>: anonymous usage data only, such as command names, success, duration and versions, never arguments, answers, code, file paths, repository names, model IDs or keys. Turn it off with <code>OPENMERIT_TELEMETRY=0</code> or <code>DO_NOT_TRACK=1</code>.</li>
+<li><strong>On your machine</strong>: tasks, runs and spend. Endpoint keys are stored encrypted.</li>
+<li><strong>To OpenMerit</strong>: anonymous usage data only, never code, answers or keys. You can <a href="/docs/telemetry/">turn it off</a>.</li>
 </ul>
+<p>The full table is in <a href="/docs/data-handling/">Data handling</a>.</p>
 
 <h2 id="request-path">Never in your request path</h2>
 <p>OpenMerit picks a model ahead of time, and your coding agent changes the model name in your code after you approve. Your app keeps calling its provider directly, so if OpenMerit stops, nothing in production changes. See <a href="/vs-routers/">OpenMerit vs routers and gateways</a>.</p>
 
 <h2 id="requirements">Requirements</h2>
-<ul>
-<li>Node.js 22.20 or newer in the 22 line, or 24.5 or newer.</li>
-<li>Linux (x64 and arm64, tested in CI) or macOS on Apple silicon. The server doesn&rsquo;t run on Windows.</li>
-<li>About 450 MB of disk space on Linux, mostly the local engine the server runs on.</li>
-<li>A self-hosted server is for one person.</li>
-</ul>
+<p>Node.js on Linux or macOS on Apple silicon; the server doesn&rsquo;t run on Windows, and it is for one person. Versions, platforms and disk space are in <a href="/docs/install/#supported-platforms">Install and set up</a>.</p>
 
 <h2 id="cost">What it costs</h2>
 <ul>
 <li><strong>OpenMerit on your machine:</strong> free.</li>
-<li><strong>Your own model spend:</strong> each job runs on your keys within a budget, $5 by default. Writing cases runs on your Claude or ChatGPT plan, or your API key.</li>
+<li><strong>Your own model spend:</strong> each job runs on your keys within a budget you can change. Writing cases runs on your Claude or ChatGPT plan, or your API key.</li>
 <li><strong>OpenMerit Cloud:</strong> we run it for you. For pricing, <a href="/contact-sales/">contact us</a>.</li>
 </ul>
 
 <h2 id="start">Try it</h2>
 <pre><code>npm install -g openmerit
 openmerit setup &amp;&amp; openmerit server start</code></pre>
+<p>More on running it yourself: <a href="/docs/server/">Server</a>.</p>
     <h2 id="related">Related questions</h2>
     <ul class="compare-related"><li><a href="/vs-routers/">OpenMerit vs LLM routers and gateways</a></li><li><a href="/find-a-cheaper-llm/">How to find a cheaper LLM that works as well as the one your app uses</a></li><li><a href="/evals-from-your-code/">Is there a tool that writes evals from my codebase and tests cheaper models?</a></li><li><a href="/claude-code-and-codex/">Compare and pick LLMs for your app from inside Claude Code or Codex</a></li><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li></ul>
   </main>

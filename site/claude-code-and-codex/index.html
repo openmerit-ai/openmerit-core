@@ -35,14 +35,13 @@
 
 <h2 id="agent">How it works in your agent</h2>
 <ul>
-<li><code>openmerit_recommend</code> starts a job for one task: its prompt, tools, output, examples and where your code names the model.</li>
-<li><code>openmerit_result</code> reports the job, and <code>openmerit_answer</code> passes your answers back. Your agent asks you rather than deciding for you.</li>
+<li><code>openmerit_recommend</code> starts a job for one task, and <code>openmerit_result</code> reports it. Your agent asks you rather than deciding for you.</li>
 <li>Critical steps, such as raising the budget, grading answers or deciding on a switch, wait until you confirm them in OpenMerit&rsquo;s web app.</li>
-<li>The CLI has one command for each tool, for scripts and agents without MCP.</li>
 </ul>
+<p>Every tool is in the <a href="/docs/mcp/">MCP docs</a>; the CLI has a <a href="/docs/client-commands/">command for each</a>, for scripts and agents without MCP.</p>
 
 <h2 id="harness">What powers the reasoning</h2>
-<p>Your coding agent reads the code with its own model; OpenMerit doesn&rsquo;t read your repository. On a server you run yourself, OpenMerit writes the test cases with the harness you connect, built on <a href="https://pi.dev">Pi</a>: your Claude login through Claude Code, a ChatGPT Plus or Pro sign-in, or an API key. Candidates run, and text answers are judged, on OpenRouter or your own endpoints, with your keys.</p>
+<p>Your coding agent reads the code with its own model; OpenMerit doesn&rsquo;t read your repository. On a server you run yourself, OpenMerit writes the test cases with <a href="/docs/install/#connect-the-harness">the harness you connect</a>, built on <a href="https://pi.dev">Pi</a>: your Claude login, a ChatGPT sign-in or an API key. Candidates run on OpenRouter or your own endpoints, with your keys.</p>
 
 <h2 id="clients">Other MCP clients and OpenMerit Cloud</h2>
 <p>If neither CLI is installed, setup prints the stdio command to register with another client. A client that speaks MCP over HTTP can connect to <code>https://openmerit.ai/mcp</code> for OpenMerit Cloud, or to a self-hosted server&rsquo;s <code>/mcp</code>.</p>
