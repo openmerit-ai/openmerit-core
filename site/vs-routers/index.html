@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="LLM routers and gateways pick a model on every request, inside your live request path. OpenMerit picks one model per task ahead of time, checked against an eval written from your code, and stays out of the request path.">
+  <meta name="description" content="LLM routers and gateways pick a model on every request, inside your live request path. OpenMerit picks one model per task ahead of time, tested on cases you check, and stays out of the request path.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#171915" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="article">
   <meta property="og:title" content="OpenMerit vs LLM routers and gateways">
-  <meta property="og:description" content="Routers pick a model on every request. OpenMerit picks one per task ahead of time, against an eval written from your code, and never sits in your request path.">
+  <meta property="og:description" content="Routers pick a model on every request. OpenMerit picks one per task ahead of time, tested on cases you check, and never sits in your request path.">
   <meta property="og:url" content="https://openmerit.ai/vs-routers/">
   <meta property="og:site_name" content="OpenMerit">
   <meta property="og:image" content="https://openmerit.ai/assets/openmerit-og-v3.png">
@@ -40,7 +40,7 @@
         <tbody>
           <tr><th scope="row">Where it runs</th><td>In the live request path, on every call</td><td>Outside it. It runs when you start Scout, not when users call your app</td></tr>
           <tr><th scope="row">What it decides</th><td>A model, and sometimes a provider or reasoning effort, for each request</td><td>One model per task in your code, checked against an eval for that task</td></tr>
-          <tr><th scope="row">Evidence for the choice</th><td>The request’s content, benchmarks, prices and usage signals</td><td>Your task’s own eval: cases written from your code, plus your repository’s evals when it has them</td></tr>
+          <tr><th scope="row">Evidence for the choice</th><td>The request’s content, benchmarks, prices and usage signals</td><td>Your task’s own eval: cases written from the task your coding agent describes and checked by you, or your repository’s own eval on a self-hosted server</td></tr>
           <tr><th scope="row">If it goes down</th><td>Requests that pass through it are affected</td><td>Nothing changes. Your app already calls the chosen model directly</td></tr>
           <tr><th scope="row">What changes in your app</th><td>The endpoint or model name your app sends requests to</td><td>The model name for one call, after you approve it</td></tr>
         </tbody>
@@ -78,7 +78,7 @@
     </dl>
 
     <h2 id="related">Related questions</h2>
-    <ul class="compare-related"><li><a href="/find-a-cheaper-llm/">How to find a cheaper LLM that works as well as the one your app uses</a></li><li><a href="/evals-from-your-code/">A tool that writes evals from your codebase and tests cheaper models against them</a></li><li><a href="/claude-code-and-codex/">Compare and pick LLMs for your app from inside Claude Code or Codex</a></li><li><a href="/run-locally/">Choose an AI model for your code without your code going through OpenMerit</a></li><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li></ul>
+    <ul class="compare-related"><li><a href="/find-a-cheaper-llm/">How to find a cheaper LLM that works as well as the one your app uses</a></li><li><a href="/evals-from-your-code/">Is there a tool that writes evals from my codebase and tests cheaper models?</a></li><li><a href="/claude-code-and-codex/">Compare and pick LLMs for your app from inside Claude Code or Codex</a></li><li><a href="/run-locally/">Choose an AI model for your code without your code going through OpenMerit</a></li><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li></ul>
   </main>
 </body>
 </html>
