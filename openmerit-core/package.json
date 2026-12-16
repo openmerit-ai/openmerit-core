@@ -1,6 +1,6 @@
 {
   "name": "openmerit",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "mcpName": "io.github.openmerit-ai/openmerit",
   "description": "Find the cheapest model that does each LLM task in your code as well as the one you use today, tested on cases you check, without sitting in your request path. Free to self-host with openmerit server start; OpenMerit Cloud at openmerit.ai.",
   "keywords": [
