@@ -43,8 +43,9 @@
 <li><strong>Qualifying:</strong> a model qualifies only if it scores at least what your current model scores, fails no case your current model passed every time, and meets any pass-rate or latency limit you set.</li>
 <li><strong>Saving:</strong> a switch has to cost at least 10% less per call. A smaller difference is within what the measurement can tell apart, so your current model stays.</li>
 <li><strong>A person checks:</strong> before anything is suggested, you compare a few answers from your current model and the cheaper one side by side, without model names. If you mark the cheaper one wrong where yours was right, it isn&rsquo;t suggested.</li>
-<li><strong>Spending:</strong> each job runs within a budget, $5 by default. Raising it needs your confirmation in the web app.</li>
+<li><strong>Spending:</strong> each job runs within a budget, and raising it needs your confirmation in the web app.</li>
 </ul>
+<p>The full rules for trying, comparing and qualifying models are in the <a href="/docs/mcp/">MCP docs</a>.</p>
 
 <h2 id="result">What you get</h2>
 <p>Every case with your current model&rsquo;s answer next to the suggestion&rsquo;s, the cost per call of each, and a confidence with the reasons that limit it. When you approve a switch, your coding agent changes the model name in your code.</p>
@@ -54,6 +55,7 @@
 <li>The eval is only as good as its cases, which is why a person checks answers before a switch.</li>
 <li>The first suggestion is the first cheaper model that did as well, not necessarily the cheapest; a later run searches every model on the accepted eval.</li>
 </ul>
+<p>See all <a href="/docs/limitations/">current limitations</a>.</p>
 
 <h2 id="start">Try it</h2>
 <p>Running OpenMerit on your machine is free:</p>

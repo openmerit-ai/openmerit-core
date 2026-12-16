@@ -41,7 +41,7 @@
 <li><strong>Guardrails:</strong> what it must never do.</li>
 <li>Where your code names the model, so the switch can be applied later.</li>
 </ul>
-<p>From that description OpenMerit writes typical, edge-case and guardrail cases, each with an expected answer. On a self-hosted server, your own Claude or ChatGPT plan or API key writes them. A self-hosted server can also measure models with your repository&rsquo;s own eval command instead.</p>
+<p>From that description OpenMerit writes typical, edge-case and guardrail cases, each with an expected answer. On a self-hosted server, your own Claude or ChatGPT plan or API key writes them. A self-hosted server can also measure models with your repository&rsquo;s own eval command instead; see the <a href="/docs/eval-contract/">eval contract</a>.</p>
 <h2 id="grading">How answers are graded</h2>
 <ul>
 <li>Labels and JSON are graded against the expected answer.</li>
@@ -53,6 +53,7 @@
 <li><strong>Accepting:</strong> your grades accept the eval. Later runs reuse it and ask for no grades; it reopens as a draft when your prompt, tools or output change.</li>
 <li><strong>Confidence:</strong> every verdict says how far to trust it, and why: for example, when every case was written by OpenMerit, when there are fewer than 20 cases, or when the judge disagreed with your grades.</li>
 </ul>
+<p>How the comparison and confidence work in detail: the <a href="/docs/mcp/">MCP docs</a>.</p>
 <h2 id="limits">Limits</h2>
 <ul>
 <li>The eval is only as good as its cases, and the cases are only as good as the task description your coding agent sends.</li>
