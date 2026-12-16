@@ -1,6 +1,6 @@
 # OpenMerit
 
-OpenMerit finds cheaper models that pass an eval written from your code, and stays out of your live request path. It is free to run on your machine; [OpenMerit Cloud](https://openmerit.ai/contact-sales/) runs it for you. Website: **[openmerit.ai](https://openmerit.ai)**.
+OpenMerit finds the cheapest model that does each task in your code as well as the one you use today, tested on cases you check, and stays out of your live request path. It is free to run on your machine; [OpenMerit Cloud](https://openmerit.ai/contact-sales/) runs it for you. Website: **[openmerit.ai](https://openmerit.ai)**.
 
 This repository holds:
 

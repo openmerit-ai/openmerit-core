@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.openmerit-ai/openmerit",
   "title": "OpenMerit",
-  "description": "Finds cheaper LLMs that pass an eval written from your code, outside your request path.",
+  "description": "Finds cheaper LLMs for each task in your code, tested on cases you check, outside your request path.",
   "websiteUrl": "https://openmerit.ai",
   "repository": { "url": "https://github.com/openmerit-ai/openmerit-core", "source": "github", "subfolder": "openmerit-core" },
   "version": "0.6.1",

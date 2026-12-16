@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OpenMerit reads the code around each LLM call, writes an eval for it, and runs that eval on your current model and on cheaper candidates, alongside any evals your repository already has.">
+  <meta name="description" content="Your coding agent reads the code around an LLM call and describes the task; OpenMerit writes test cases from that description, runs them on your current model and cheaper ones, and you compare answers blind before any switch.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#171915" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="A tool that writes evals from your codebase and tests cheaper models against them">
-  <meta property="og:description" content="OpenMerit reads the code around each LLM call, writes an eval for it, and runs that eval on your current model and on cheaper candidates, alongside any evals your repository already has.">
+  <meta property="og:title" content="Is there a tool that writes evals from my codebase and tests cheaper models?">
+  <meta property="og:description" content="Your coding agent reads the code around an LLM call and describes the task; OpenMerit writes test cases from that description, runs them on your current model and cheaper ones, and you compare answers blind before any switch.">
   <meta property="og:url" content="https://openmerit.ai/evals-from-your-code/">
   <meta property="og:site_name" content="OpenMerit">
   <meta property="og:image" content="https://openmerit.ai/assets/openmerit-og-v3.png">
   <meta name="twitter:card" content="summary_large_image">
-  <title>A tool that writes evals from your codebase and tests cheaper models against them · OpenMerit</title>
+  <title>Is there a tool that writes evals from my codebase and tests cheaper models? · OpenMerit</title>
   <link rel="canonical" href="https://openmerit.ai/evals-from-your-code/">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preload" href="/assets/geist-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -30,41 +30,36 @@
     <nav aria-label="Primary navigation"><a href="/docs/">Docs</a><a href="/memo/">Memo</a><a href="/contact-sales/">Get Demo</a></nav>
   </header>
   <main id="main" class="letter-main compare-page">
-    <h1>A tool that writes evals from your codebase and tests cheaper models against them</h1>
-    <p class="compare-lede">OpenMerit reads the code around each LLM call, writes an eval for it and runs that same eval on your current model and on cheaper candidates. If your repository already has evals, they run alongside the generated one.</p>
-
-<h2 id="contents">What the eval contains</h2>
-<p>For each task, OpenMerit’s harness reviews the code and writes a spec:</p>
+    <h1>Is there a tool that writes evals from my codebase and tests cheaper models?</h1>
+    <p class="compare-lede">Yes, with one split worth knowing: your coding agent, such as Claude Code or Codex, reads your code. OpenMerit never does. The agent describes the task, OpenMerit writes test cases from that description and runs them on your current model and on cheaper ones, and you compare the answers blind before anything changes.</p>
+<h2 id="contents">What the eval is written from</h2>
+<p>Your coding agent sends OpenMerit a task description for one model call:</p>
 <ul>
-<li>What the call receives, its steps and the tools each step uses.</li>
-<li>What it outputs.</li>
+<li>The prompt your app sends, the tools the call offers and the shape of its output.</li>
+<li>Examples the agent found in your tests or fixtures; they become the first cases.</li>
 <li><strong>Criteria:</strong> what a right answer does.</li>
 <li><strong>Guardrails:</strong> what it must never do.</li>
+<li>Where your code names the model, so the switch can be applied later.</li>
 </ul>
-<p>From that spec it writes typical, edge-case and guardrail cases, each with an expected answer.</p>
-
+<p>From that description OpenMerit writes typical, edge-case and guardrail cases, each with an expected answer. On a self-hosted server, your own Claude or ChatGPT plan or API key writes them. A self-hosted server can also measure models with your repository&rsquo;s own eval command instead.</p>
 <h2 id="grading">How answers are graded</h2>
 <ul>
 <li>Labels and JSON are graded against the expected answer.</li>
-<li>Free text, and every answer’s guardrails, are graded by one fixed judge model.</li>
+<li>Free text, and every answer&rsquo;s guardrails, are graded by a judge model.</li>
 </ul>
-
-<h2 id="control">You stay in charge of the eval</h2>
+<h2 id="control">A person checks the eval</h2>
 <ul>
-<li><strong>Approval:</strong> you see the eval before anything runs: case counts, criteria, guardrails and judge.</li>
-<li><strong>Grading:</strong> before the search, you grade a sample of answers from your current model and a cheaper one. Where you and the eval disagree, the eval is wrong, and OpenMerit rewrites it from your grades. Only the cases you disputed change, and only the eval you accept is used to search. Before a model is recommended, you check a few of its answers.</li>
-<li><strong>Saving:</strong> once you accept it, OpenMerit keeps the eval, with the answers you graded; nothing is written to your repository. Later runs, including checks of new models, reuse it unchanged. You can revise it in the app, and it reopens for grading when your prompt, tools or output change.</li>
+<li><strong>Blind comparison:</strong> before a cheaper model is suggested, you compare 6 cases with your current model&rsquo;s answer and the cheaper model&rsquo;s side by side, without model names or the judge&rsquo;s grades. If you mark the cheaper one wrong where your current model was right, it isn&rsquo;t suggested.</li>
+<li><strong>Accepting:</strong> your grades accept the eval. Later runs reuse it and ask for no grades; it reopens as a draft when your prompt, tools or output change.</li>
+<li><strong>Confidence:</strong> every verdict says how far to trust it, and why: for example, when every case was written by OpenMerit, when there are fewer than 20 cases, or when the judge disagreed with your grades.</li>
 </ul>
-
 <h2 id="limits">Limits</h2>
 <ul>
-<li>The scanner finds literal model IDs and common patterns. A model chosen far from where it’s used may need a manual correction.</li>
-<li>Model calls in tests, fixtures and docs don’t become tasks.</li>
-<li>A task needs at least five eval items.</li>
+<li>The eval is only as good as its cases, and the cases are only as good as the task description your coding agent sends.</li>
+<li>The first suggestion is the first cheaper model that did as well, not necessarily the cheapest; a later run searches every model on the accepted eval.</li>
 </ul>
-
 <h2 id="start">Try it</h2>
-<p>Running OpenMerit on your machine is free: <code>npm install -g openmerit</code>, then <code>openmerit setup</code> in your repository. For OpenMerit Cloud pricing, <a href="/contact-sales/">contact us</a>.</p>
+<p>Self-hosting is free: <code>npm install -g openmerit</code>, <code>openmerit setup</code>, then <code>openmerit server start</code>, and ask your coding agent to find a cheaper model for a task. For OpenMerit Cloud pricing, <a href="/contact-sales/">contact us</a>.</p>
     <h2 id="related">Related questions</h2>
     <ul class="compare-related"><li><a href="/vs-routers/">OpenMerit vs LLM routers and gateways</a></li><li><a href="/find-a-cheaper-llm/">How to find a cheaper LLM that works as well as the one your app uses</a></li><li><a href="/claude-code-and-codex/">Compare and pick LLMs for your app from inside Claude Code or Codex</a></li><li><a href="/run-locally/">Choose an AI model for your code without your code going through OpenMerit</a></li><li><a href="/what-is-optimum-inference/">What is optimum inference?</a></li><li><a href="/cost-per-finished-job/">Cost per finished job, not price per answer</a></li><li><a href="/choose-a-model-for-each-step/">How to choose a model for each step of an AI agent</a></li><li><a href="/optimum-inference-for-all/">Optimum Inference for All, a summary of the memo</a></li></ul>
   </main>
