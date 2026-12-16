@@ -32,26 +32,26 @@ Allow: /
 User-agent: Applebot
 Allow: /
 
-# Training crawlers stay disallowed.
-# To allow one, change its Disallow line to Allow: /
+# Training crawlers are allowed, since 16 December 2026.
+# To stop one, change its Allow line to Disallow: /
 # Allowing these lets them copy the public pages into a training set. That can
 # help later models mention OpenMerit, and it also puts the pages in corpora
 # the company does not control. It does not publish the gated memo. The search
 # and user-fetch bots above are the ones that can cite openmerit.ai in answers.
 User-agent: GPTBot
-Disallow: /
+Allow: /
 
 User-agent: ClaudeBot
-Disallow: /
+Allow: /
 
 User-agent: Google-Extended
-Disallow: /
+Allow: /
 
 User-agent: Applebot-Extended
-Disallow: /
+Allow: /
 
 User-agent: CCBot
-Disallow: /
+Allow: /
 
 User-agent: *
 Allow: /
