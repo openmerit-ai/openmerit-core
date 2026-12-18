@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import { after, before, describe, test } from "node:test";
 import type { EvalDraft, EvalView, RepoView } from "../../src/server/actors/account.ts";
 import { specOf } from "../../src/job/workflow.ts";
 import { parseRepoUrl, reviewCheckout, withCheckout, type GitHubConfig } from "../../src/server/github.ts";
+import { readInventory } from "../../src/review/inventory.ts";
 import { signStripePayload } from "../../src/server/billing.ts";
 import { bundle, caller, catalogue, chatAnswer, fakeModels, startApp, stop, subscribe, TICKETS, untilDone, waitFor, type App, type FakeModels } from "./helpers.ts";
 
@@ -170,8 +171,14 @@ test("a pasted GitHub URL names its repository; anything else is refused", () =>
   }
 });
 
+// The reviewer outside the app: Pi keeps the first OpenRouter base URL a process gives it, so these tests share one.
+let solo: Promise<FakeReviewer> | null = null;
+const soloReviewer = () => (solo ??= fakeReviewer());
+after(async () => { if (solo) await (await solo).close(); });
+
 test("a review stops at its budget: the model calls already made are billed, and the tasks left say why", async () => {
-  const reviewer = await fakeReviewer();
+  const reviewer = await soloReviewer();
+  const asked = reviewer.prompts.length;
   const root = mkdtempSync(join(tmpdir(), "openmerit-budget-"));
   mkdirSync(join(root, "src"));
   writeFileSync(join(root, "src/reply.ts"), 'const MODEL = "openai/gpt-5-mini";\n');
@@ -180,11 +187,47 @@ test("a review stops at its budget: the model calls already made are billed, and
   try {
     // The mapping call costs $0.0035, past the $0.003 budget, so the task's spec is never asked for.
     const result = await reviewCheckout(root, catalogue, { model: "openai/gpt-5-mini", apiKey: "or-test-key", baseUrl: reviewer.url, budgetUsd: 0.003, timeoutMs: 60_000 });
-    assert.equal(reviewer.prompts.length, 1);
+    assert.equal(reviewer.prompts.length - asked, 1);
     assert.deepEqual(result.tasks, []);
     assert.deepEqual(result.unmapped.map(item => item.reason), ["The review of reply drafter stopped: it reached its $0.00 budget."]);
     assert.ok(Math.abs(result.costUsd - 0.0035) < 1e-9, String(result.costUsd));
-  } finally { await reviewer.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a repository the openmerit-setup skill set up is reviewed by its inventory: its production tasks, their live models, and its traced call sites", async () => {
+  const reviewer = await soloReviewer();
+  const asked = reviewer.prompts.length;
+  const root = mkdtempSync(join(tmpdir(), "openmerit-inventory-"));
+  mkdirSync(join(root, "src"));
+  mkdirSync(join(root, ".openmerit"));
+  writeFileSync(join(root, "src/reply.ts"), "const model = process.env.REPLY_MODEL;\n\n\nexport const reply = (text: string) => client.chat.completions.create({ messages: [{ role: \"user\", content: text }], model });\n");
+  writeFileSync(join(root, "src/judge.ts"), 'const JUDGE = "openai/gpt-5";\n');
+  const models = (model: string, scope = "default") => ({ scope, model, provider: "", via: "REPLY_MODEL in the deployment's env", source: "env" });
+  writeFileSync(join(root, "openmerit.json"), JSON.stringify({ version: 1, sources: [], events: [], agents: [{ name: "api", tasks: [
+    { name: "reply", description: "Drafts a reply to a ticket", models: [models("anthropic/claude-haiku-5.5", "tenant:acme"), models("gpt-5-mini")] },
+    { name: "summary", models: [models("gpt-5-mini"), { scope: { toString: 1 }, model: "gpt-5" }] },
+  ] }, { name: "worker", tasks: [{ name: "reply", models: [models("gpt-5")] }] }, null] }));
+  writeFileSync(join(root, ".openmerit/callsites.jsonl"), [
+    { file: "src/reply.ts", line: 4, agent: "api", task: "reply", class: "product" },
+    { file: "src/judge.ts", line: 1, agent: "api", task: "reply-judge", class: "offline-eval" },
+    null, { file: "../outside.ts", line: 1, agent: "api", task: "summary", class: "product" },
+  ].map(row => JSON.stringify(row)).join("\n"));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  try {
+    const result = await reviewCheckout(root, catalogue, { model: "openai/gpt-5-mini", apiKey: "or-test-key", baseUrl: reviewer.url, budgetUsd: 1, timeoutMs: 60_000 });
+    // No mapping call: the inventory names the tasks. The eval's call site is not one.
+    const prompts = reviewer.prompts.slice(asked);
+    assert.equal(prompts.filter(prompt => prompt.includes("map model usages")).length, 0);
+    assert.deepEqual(result.tasks.map(task => [task.task, task.current.model]), [["api/reply", "openai/gpt-5-mini"]]);
+    assert.ok(prompts.some(prompt => prompt.includes('Task: api/reply: "Drafts a reply to a ticket" (from openmerit.json). Production runs "gpt-5-mini"') && prompt.includes("tenant:acme: anthropic/claude-haiku-5.5")));
+    assert.deepEqual(result.tasks[0]!.codeRefs?.map(ref => `${ref.file}:${ref.line}`), ["src/reply.ts:1"]);
+    assert.deepEqual(result.unmapped.map(item => item.reason), ["Not a call site of a production task in openmerit.json.", "openmerit.json lists api/summary, worker/reply, with no call site in .openmerit/callsites.jsonl to review."]);
+    assert.equal(result.unmapped[0]!.usageIds.map(id => result.scan.usages.find(usage => usage.id === id)?.file).join(), "src/judge.ts");
+    // Without the trace there is nothing to review the inventory's tasks from, so the review maps the scan itself.
+    rmSync(join(root, ".openmerit/callsites.jsonl"));
+    assert.equal(readInventory(root), null);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 describe("GitHub repositories", () => {

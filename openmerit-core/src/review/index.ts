@@ -10,7 +10,8 @@ import { toolResultsOf, type ToolResultReply } from "../eval/generated.ts";
 import { context, isExampleFile, isSupportFile, type ScanResult, type Usage } from "./scan.ts";
 
 /** A task the mapping found: its usages, and what the call needs from a model. */
-export interface MappedTask { name: string; description: string; usageIds: string[]; usesTools: boolean; needsVision: boolean; structuredOutput: boolean }
+/** `currentModel`: the model production runs the task on, when an inventory (review/inventory.ts) read it; else the scan's. */
+export interface MappedTask { name: string; description: string; usageIds: string[]; usesTools: boolean; needsVision: boolean; structuredOutput: boolean; currentModel?: string }
 
 /** Usages the mapping step shows the harness, with their context. */
 export const MAP_USAGES = 120;
@@ -160,7 +161,7 @@ export async function reviewRepo(input: { root: string; scan: ScanResult; harnes
   const tasks = (input.tasks ?? await mapTasks(input)).map(task => ({ ...task, usageIds: task.usageIds.filter(id => app.has(id)) })).filter(task => task.usageIds.length);
   const bundles: TaskBundle[] = [], unmapped: { usageIds: string[]; reason: string }[] = [];
   for (const task of tasks) {
-    try { bundles.push(await reviewTask({ ...input, task })); } catch (error) { unmapped.push({ usageIds: task.usageIds, reason: `The review of ${task.name} failed: ${(error as Error).message}` }); }
+    try { bundles.push(await reviewTask({ ...input, task, ...(task.currentModel ? { currentModel: task.currentModel } : {}) })); } catch (error) { unmapped.push({ usageIds: task.usageIds, reason: `The review of ${task.name} failed: ${(error as Error).message}` }); }
   }
   const mapped = new Set(tasks.flatMap(task => task.usageIds));
   const models = input.scan.usages.filter(usage => usage.kind === "model" && !mapped.has(usage.id));

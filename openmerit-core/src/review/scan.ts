@@ -44,7 +44,8 @@ const TEXT = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cj
   ".ex", ".exs", ".scala", ".dart", ".lua", ".vue", ".svelte", ".astro", ".groovy", ".gradle", ".kts", ".r", ".jl", ".clj", ".fs",
   ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".properties", ".env", ".example", ".sh", ".tf", ".bicep"]);
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "out", ".next", ".venv", "venv", "__pycache__", "target", ".openmerit", "coverage", ".amp"]);
-const SKIP_FILES = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|Cargo\.lock|go\.sum)$|\.min\.(js|mjs|cjs)$/;
+/** Lockfiles, minified bundles, and the inventory the openmerit-setup skill writes (review/inventory.ts reads it), which lists models rather than configuring them. */
+const SKIP_FILES = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|Cargo\.lock|go\.sum)$|\.min\.(js|mjs|cjs)$|^openmerit\.(json|md)$/;
 const MAX_BYTES = 512_000;
 /** More model usages than this in one JSON, YAML or TOML file make it data rather than configuration. */
 export const MAX_DATA_FILE_MODELS = 20;

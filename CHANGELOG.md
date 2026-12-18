@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A repository review uses the tasks and live models the openmerit-setup skill found.** When the repository has `openmerit.json` and `.openmerit/callsites.jsonl` on its default branch, the review writes a spec for each production task the inventory lists, named `agent/task`, with the model production runs (read from an environment variable, a database, a registry or a gateway) as its current model, instead of grouping the scan's model calls into tasks itself. Evals, tests and internal tooling the trace left out make no task. `openmerit_recommend` asks coding agents to name and model tasks the same way, so both reach the same task.
+
 ## 0.6.2 — 2026-12-16
 
 - The npm package and MCP Registry descriptions now say what OpenMerit does today: it finds the cheapest model that does each LLM task in your code as well as the one you use today, tested on cases you check. They no longer mention Scout.
