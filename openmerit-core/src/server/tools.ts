@@ -1,7 +1,74 @@
-// The server's MCP tools: their names, descriptions and input schemas. /mcp lists them, and the
+// The server's MCP tools: their names, descriptions, input schemas and output schemas. /mcp lists them, and the
 // openmerit CLI makes one command of each (src/tool-cli.ts), so this file imports nothing.
+//
+// An output schema describes a tool's structuredContent, so an agent that calls tools from code, such as
+// pi's codemode, can read the fields without printing the whole result first. Clients
+// validate structuredContent against it, error results included, and an error's is {} or { status }; so
+// every top-level field is optional, no object forbids other fields, and a field is typed only when the
+// server builds it. A value the agent sent that the server stores unchecked, such as a case's kind or a
+// codeRef's line, gets a description and no type: one bad value would otherwise fail every later read.
+// test/server/helpers.ts checks every tool result in the tests.
 
 const string = { type: "string" } as const;
+const nullableString = { type: ["string", "null"] } as const;
+const number = { type: "number" } as const;
+const nullableNumber = { type: ["number", "null"] } as const;
+const strings = { type: "array", items: string } as const;
+const STATUS = { type: "string", description: "needs_confirmation when the user must confirm the request at confirmation.url; on an error, why it failed, such as refused" } as const;
+const HELD = {
+  type: "object", description: "The request held for the user to confirm; call openmerit_confirmation with its id for the outcome",
+  properties: { id: string, url: { type: "string", description: "The page where the user confirms it" }, title: string, expiresAt: string },
+} as const;
+const PROVISIONAL = {
+  type: ["object", "null"], description: "The catalogue's pick before measuring",
+  properties: { model: string, endpoint: string, reason: string, estCostPerCallUsd: nullableNumber },
+} as const;
+const MEASURED_PROPERTIES = { model: string, endpoint: string, passes: number, total: number, costPerCallUsd: nullableNumber, cheaperThanCurrent: { type: ["boolean", "null"] } } as const;
+const MEASURED = { type: "object", properties: { ...MEASURED_PROPERTIES, latencyMs: nullableNumber } } as const;
+const DECISION = {
+  type: ["object", "null"], description: "The user's recorded decision on the result's change, or null before one",
+  properties: { jobId: string, taskId: string, decision: { type: "string", description: "approved or declined" }, change: string, by: string, name: nullableString, email: nullableString, at: string },
+} as const;
+const EVAL_HEAD = { type: ["object", "null"], description: "The task's accepted eval version, and whether a draft waits for review", properties: { version: number, review: { type: "boolean" } } } as const;
+const CASES = { type: "array", items: { type: "object", properties: { id: string, input: { description: "A value for each {{name}} in the prompt" }, expected: {}, origin: { type: "string", description: "example, written or trace" }, kind: { description: "A written case's kind: typical, edge or guardrail" } } } } as const;
+/** A job's state, as jobData in mcp.ts builds it. */
+const JOB_PROPERTIES = {
+  job_id: string, task: string,
+  status: { type: "string", description: "queued, running, needs_input, done, failed or stopped; needs_confirmation when the answer was held for the user to confirm" },
+  phase: string,
+  questions: {
+    type: "array", description: "Questions for the user, to send back with openmerit_answer keyed by id",
+    items: { type: "object", properties: { id: string, kind: { type: "string", description: "choice, multi, confirm or text" }, prompt: string, detail: string, hint: string, options: { type: "array", items: { type: "object", properties: { value: string, label: string, detail: string } } } } },
+  },
+  notices: strings,
+  progress: { type: "object", properties: { measured: number, planned: nullableNumber } },
+  provisional: PROVISIONAL,
+  error: string,
+  result: {
+    type: "object", description: "The measured result, once the job finished",
+    properties: {
+      status: { type: "string", description: "picked, keep_current, baseline_failed, below_floor, no_cases, no_candidates, agent_eval_failed, not_accepted, stopped or failed" },
+      reason: string,
+      pick: { type: ["object", "null"], description: "The model to switch to, or null when none is proposed", properties: { model: string, endpoint: string, endpointModel: string, passes: number, total: number, costPerCallUsd: nullableNumber, savingPerCallUsd: nullableNumber, paybackCalls: nullableNumber } },
+      baseline: { ...MEASURED, type: ["object", "null"], description: "The current model's figures" },
+      top: { type: "array", description: "Up to three qualified models, cheapest first", items: MEASURED },
+      nearMisses: { type: "array", description: "Models that missed the current model's pass rate by at most one case per run", items: { type: "object", properties: MEASURED_PROPERTIES } },
+      reportUrl: string,
+      edit: { type: "object", properties: {
+        edits: { type: "array", description: "Each change to the code, at the codeRefs the bundle gave", items: { type: "object", properties: { file: { description: "As the codeRef gave it" }, line: { description: "As the codeRef gave it" }, before: { description: "The model's spelling there now" }, after: { description: "What to replace it with" } } } },
+        instructions: nullableString,
+      } },
+      spend: { type: "object", properties: { openmeritUsd: number, customerUsd: number } },
+      fixes: { type: "array", items: { type: "object", properties: { kind: { type: "string", description: "raise_budget, rerun, open or ask_agent" }, notice: string } } },
+      basedOn: strings,
+      approval: { type: ["object", "null"], description: "The question that asks the user to approve the switch; send the answer to openmerit_answer keyed by its id", properties: { id: string, prompt: string, detail: string } },
+      kind: string,
+      agreement: { type: "object", properties: { agreed: number, total: number, falsePass: number, falseFail: number } },
+      confidence: { type: ["object", "null"], properties: { level: { type: "string", description: "high, medium or low" }, reasons: strings, next: nullableString } },
+      decision: DECISION,
+    },
+  },
+} as const;
 const BUNDLE_SCHEMA = {
   type: "object",
   description: "Everything OpenMerit needs to measure models on this task without your code. Do not include API keys or secrets: the user adds endpoint keys at app.openmerit.ai.",
@@ -45,24 +112,41 @@ export const TOOLS = [
       budget_usd: { type: "number", description: "With job_id: the task's new budget per job in US dollars, set before the run starts" },
       idempotency_key: { type: "string", description: "A new random string for each recommendation you mean to start, such as a UUID. Send the same key when you retry this call after a timeout or lost connection: within a day, a key that already started a job returns that job instead of starting and charging another" },
     } },
+    outputSchema: { type: "object", properties: {
+      job_id: string, status: { type: "string", description: "queued for a new job; the job's status when repeated; needs_confirmation when a higher budget waits for the user; on an error, starting (retry with the same key), refused or no_account" },
+      provisional: PROVISIONAL,
+      estimate: { type: "object", description: "What the job is expected to take", properties: { caseRuns: number, usd: nullableNumber, budgetUsd: number, minutes: { type: "object", properties: { low: number, high: number } }, tries: number } },
+      repeated: { type: "boolean", description: "True when the idempotency_key had already started this job" },
+      confirmation: HELD,
+    } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   },
   {
     name: "openmerit_result", title: "OpenMerit: job result",
     description: "A job's state: running with progress, questions for the user, or the measured result with the code edit, a report link and the result's confidence: tell the user its level and reasons with the verdict. Show every question to the user, with its detail, and send their answers with openmerit_answer. Never answer for the user.",
     inputSchema: { type: "object", required: ["job_id"], additionalProperties: false, properties: { job_id: string } },
+    outputSchema: { type: "object", properties: { ...JOB_PROPERTIES, eval: EVAL_HEAD } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: "openmerit_answer", title: "OpenMerit: answer a job's questions",
     description: "Sends the user's answers to a job's questions, keyed by question id, such as a label check, or a person's grades of a run's answers (good or bad, with an optional note after a colon; never grade them yourself). After a result, it also takes the user's decision on its change, keyed by the result's approval id (configure_<task>): true once you applied the edit they approved, false when they declined. Grades and decisions take effect once the user confirms them on the page this tool links to; give them the link, then check with openmerit_confirmation. Returns the job's state, as openmerit_result does.",
     inputSchema: { type: "object", required: ["job_id", "answers"], additionalProperties: false, properties: { job_id: string, answers: { type: "object", description: "Answers keyed by question id: strings, string lists, booleans or numbers", additionalProperties: { type: ["string", "array", "boolean", "number"] } } } },
+    outputSchema: { type: "object", description: "The job's state, as openmerit_result returns it, or the held confirmation for grades and decisions", properties: { ...JOB_PROPERTIES, confirmation: HELD } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: "openmerit_confirmation", title: "OpenMerit: a confirmation's outcome",
     description: "Whether the user confirmed a critical request another tool held for them (a higher budget, grades, accepting an eval, a decision on a switch), and its outcome, such as the job a confirmed run started. You cannot confirm it: only the user can, on the page the holding tool linked to.",
     inputSchema: { type: "object", required: ["confirmation_id"], additionalProperties: false, properties: { confirmation_id: string } },
+    outputSchema: { type: "object", properties: { confirmation: {
+      type: "object", properties: {
+        id: string, title: string, items: strings,
+        status: { type: "string", description: "pending, confirming, done, declined, expired or failed" },
+        createdAt: string, expiresAt: string, decidedAt: nullableString,
+        result: { type: ["object", "null"], description: "Once it ran: the request's HTTP status and body, such as { jobId } for a run it started", properties: { status: number, body: {} } },
+      },
+    } } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
@@ -78,18 +162,35 @@ export const TOOLS = [
       timeout_seconds: { type: "number", description: "Longest one run may take. Default 1,800" },
       clear: { type: "boolean", description: "True to stop measuring the task with its eval command" },
     } },
+    outputSchema: { type: "object", properties: { status: STATUS, confirmation: HELD, task_id: string } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "openmerit_tasks", title: "OpenMerit: tasks",
     description: "Lists the account's tasks with their ids and watch state, and the results that finished since the last session. A task is watching (OpenMerit re-runs it when the model catalogue changes), idle (no openmerit_recommend call for a while; the next one resumes it), frozen (a watch guardrail keeps its validated model), review (its eval has a draft for the user to review, with openmerit_eval_draft or in the app; no runs until then) or retired.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    outputSchema: { type: "object", properties: {
+      tasks: { type: "array", items: { type: "object", properties: {
+        id: string, projectId: string, environment: string, agent: nullableString, name: string, currentModel: string,
+        pick: { type: ["string", "null"], description: "The model its last result picked" }, status: string,
+        state: { type: "string", description: "watching, idle, frozen, review or retired" }, idleSince: nullableString,
+        lastRunAt: nullableString, lastJobId: nullableString, monthlySavingUsd: nullableNumber,
+        decision: { ...DECISION, description: "The latest decision on one of the task's results, or null; it is about the last result only when its jobId is lastJobId" }, eval: EVAL_HEAD,
+      } } },
+      readySinceLastSession: { type: "array", description: "Jobs that finished since the last session; call openmerit_result for each", items: { type: "object", properties: { id: string, taskId: string, status: string, startedAt: string, finishedAt: nullableString } } },
+    } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: "openmerit_eval", title: "OpenMerit: a task's eval",
     description: "A task's accepted eval: its version, the spec the judge checks each case on, and its cases, and the draft under review when there is one, with its at time. OpenMerit keeps it; it stays as accepted until the task changes or the user revises it, here with openmerit_eval_draft or in the app. Use it to show the user what their task is measured on.",
     inputSchema: { type: "object", required: ["task_id"], additionalProperties: false, properties: { task_id: string } },
+    outputSchema: { type: "object", properties: {
+      task_id: string, version: number, bar: { type: "string", description: "What models must match: current (the current model's score) or criteria (the eval's checks)" },
+      spec: { type: "object", description: "What the judge checks each case on; send it back to openmerit_eval_draft as it is" }, cases: CASES,
+      draft: { type: ["object", "null"], description: "The draft under review; send its at as base to openmerit_eval_draft", properties: { reason: { type: "string", description: "task_changed or revise" }, changed: strings, spec: { type: "object" }, cases: CASES, at: string } },
+      url: { type: "string", description: "The eval's page in the app" },
+    } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
@@ -102,18 +203,27 @@ export const TOOLS = [
       cases: { type: "array", items: { type: "object" }, description: "save: every case, as openmerit_eval returns them. Default: the draft's" },
       base: { type: "string", description: "save and accept: the draft's at as openmerit_eval returned it" },
     } },
+    outputSchema: { type: "object", properties: {
+      task_id: string, status: STATUS, confirmation: HELD,
+      draft: { type: ["object", "null"], description: "The open draft, or null once discarded", properties: { at: { type: ["string", "null"], description: "Send it as base with the next save or accept" }, cases: { type: "number", description: "After a save: how many cases the draft has" } } },
+    } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: "openmerit_report", title: "OpenMerit: a run's full report",
     description: "A finished job's whole report as Markdown, the same evidence as its page in the web app: every model measured with its pass rate, cost and latency, each case the current model failed with the grader's reason, the checks, the notes and the change. Use it to explain a result or find why cases failed; the report link needs a browser sign-in, this does not.",
     inputSchema: { type: "object", required: ["job_id"], additionalProperties: false, properties: { job_id: string } },
+    outputSchema: { type: "object", properties: {
+      job_id: string,
+      report: { type: "object", description: "The report's data, the Markdown's source: status, pick, baseline, candidates (every model measured, with passes, total, costPerCallUsd, latencyMs and note), failedCases (caseId, kind, reason), edit, spend, notices and more" },
+    } },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: "openmerit_retire", title: "OpenMerit: retire a task",
     description: "Call this when you remove a model call from the user's code, so OpenMerit stops re-running that task. The task's runs and report links are kept, and a later openmerit_recommend for the same task brings it back. Do not use it to keep a model the user validated: that is the watch guardrail at app.openmerit.ai. Take the task id from openmerit_tasks.",
     inputSchema: { type: "object", required: ["task_id"], additionalProperties: false, properties: { task_id: string } },
+    outputSchema: { type: "object", properties: { task_id: string, state: string } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -123,6 +233,7 @@ export const TOOLS = [
       message: { type: "string", description: "What you called, what you expected and what happened instead, in at most 4,000 characters" },
       tool: { type: "string", description: "The tool the problem is with, such as openmerit_result, when it is one tool" },
     } },
+    outputSchema: { type: "object", properties: { status: { type: "string", description: "sent, or not_sent where the server collects no feedback" } } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   },
 ];
