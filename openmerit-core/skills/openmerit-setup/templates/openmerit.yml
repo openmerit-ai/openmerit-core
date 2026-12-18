@@ -1,0 +1,48 @@
+# Keeps openmerit.json and openmerit.md current: runs the OpenMerit sync hourly and after pushes that
+# touch model code, and commits the files when a task or its model changed.
+# Pass each reader's credential from an Actions secret below; never commit one.
+# When the default branch blocks direct pushes, replace the last step with one that opens a pull request.
+name: OpenMerit inventory
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".openmerit/**"
+      - "openmerit.json"
+      # Add the paths where models are chosen, such as "src/llm/**" or "config/models.yaml".
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openmerit-inventory
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Install what the readers need, if anything, such as `npm ci --prefix <app>`.
+      - name: Sync
+        run: node .openmerit/sync.mts
+        env:
+          # One line per reader credential, for example:
+          # OPENMERIT_APP_DB_URL: ${{ secrets.OPENMERIT_APP_DB_URL }}
+          NODE_NO_WARNINGS: "1"
+      - name: Commit changes
+        run: |
+          git diff --quiet -- openmerit.json openmerit.md && exit 0
+          git config user.name "openmerit-sync"
+          git config user.email "openmerit-sync@users.noreply.github.com"
+          git add openmerit.json openmerit.md
+          git commit -m "Record model inventory changes"
+          git push

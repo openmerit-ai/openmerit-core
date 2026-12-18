@@ -8,9 +8,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Catalogue } from "./engine.ts";
+import { catalogueIndex, type Catalogue } from "./engine.ts";
 import { createHarness, type Harness } from "../harness/harness.ts";
 import { reviewRepo } from "../review/index.ts";
+import { inventoryTasks, readInventory } from "../review/inventory.ts";
 import { isSupportFile, scanRepo, type ScanResult } from "../review/scan.ts";
 import type { TaskBundle } from "../ranking/index.ts";
 
@@ -320,8 +321,14 @@ function reviewerDir(baseUrl: string): string {
 export async function reviewCheckout(root: string, catalogue: Catalogue, reviewer: ReviewerConfig | null): Promise<{ reviewer: RepoReview["reviewer"]; scan: ScanResult; supportCalls: number; tasks: TaskBundle[]; unmapped: RepoReview["unmapped"]; costUsd: number }> {
   const { scan, supportCalls } = applicationScan(scanRepo(root, catalogue));
   if (!reviewer) return { reviewer: "scan", scan, supportCalls, tasks: [], unmapped: [], costUsd: 0 };
+  // A repository the openmerit-setup skill set up names its production tasks, their live models and their traced
+  // call sites: the review writes a spec for each of those instead of guessing tasks from the scan. That works
+  // even when the scan finds no model call, such as when a database or gateway chooses every model.
+  const inventory = readInventory(root);
+  const index = catalogueIndex(catalogue);
+  const mapped = inventory ? inventoryTasks(root, inventory, scan, model => index.find(model)?.id ?? model) : null;
   // Nothing in the application's code to review: no model call is made.
-  if (!scan.usages.some(usage => usage.kind === "model")) return { reviewer: "review", scan, supportCalls, tasks: [], unmapped: [], costUsd: 0 };
+  if (!mapped?.tasks.length && !scan.usages.some(usage => usage.kind === "model")) return { reviewer: "review", scan, supportCalls, tasks: [], unmapped: [], costUsd: 0 };
   const harness = await createHarness({ kind: "api", api: { provider: "openrouter", model: reviewer.model, apiKey: { env: "OPENROUTER_API_KEY" } } },
     { OPENROUTER_API_KEY: reviewer.apiKey, PI_CODING_AGENT_DIR: reviewerDir(reviewer.baseUrl) });
   // The review stops at its budget, checked before each request and as each model call reports its cost, and at its time limit.
@@ -335,9 +342,13 @@ export async function reviewCheckout(root: string, catalogue: Catalogue, reviewe
   try {
     const budgeted: Harness = { kind: harness.kind, label: harness.label, usage: harness.usage,
       json: request => { if (harness.usage.costUsd >= reviewer.budgetUsd) spent.abort(); return signal.aborted ? Promise.reject(new Error("stopped")) : harness.json(request); } };
-    const reviewed = await reviewRepo({ root, scan, harness: budgeted, signal });
+    const reviewed = await reviewRepo({ root, scan: mapped?.scan ?? scan, harness: budgeted, signal, ...(mapped ? { tasks: mapped.tasks } : {}) });
     const why = stopped();
-    const unmapped = why ? reviewed.unmapped.map(item => ({ ...item, reason: item.reason.replace(/ failed: [\s\S]*$/, ` stopped: ${why}.`) })) : reviewed.unmapped;
+    const unmapped = [
+      ...(why ? reviewed.unmapped.map(item => ({ ...item, reason: item.reason.replace(/ failed: [\s\S]*$/, ` stopped: ${why}.`) })) : reviewed.unmapped)
+        .map(item => mapped && item.reason === "The mapping did not tie these usages to a task." ? { ...item, reason: "Not a call site of a production task in openmerit.json." } : item),
+      ...(mapped?.untraced.length ? [{ usageIds: [], reason: `openmerit.json lists ${mapped.untraced.slice(0, 10).map(task => `${task.agent}/${task.task}`).join(", ")}${mapped.untraced.length > 10 ? ` and ${mapped.untraced.length - 10} more` : ""}, with no call site in .openmerit/callsites.jsonl to review.` }] : []),
+    ];
     return { reviewer: "review", scan, supportCalls, tasks: reviewed.tasks, unmapped, costUsd: costUsd() };
   } catch (error) {
     return { reviewer: "review", scan, supportCalls, tasks: [], unmapped: [{ usageIds: calls, reason: `The review stopped: ${stopped() ?? (error instanceof Error ? error.message : String(error))}.` }], costUsd: costUsd() };
