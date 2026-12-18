@@ -7,7 +7,9 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Ajv } from "ajv";
 import { signStripePayload } from "../../src/server/billing.ts";
+import { TOOLS } from "../../src/server/tools.ts";
 import type { Catalogue } from "../../src/server/engine.ts";
 
 export const catalogue = JSON.parse(readFileSync(new URL("../../data/catalogue.json", import.meta.url), "utf8")) as Catalogue;
@@ -196,6 +198,10 @@ export async function signedInPerson(app: App) {
   };
 }
 
+// strict: false as in the MCP SDK's validator, which clients use.
+const ajv = new Ajv({ strict: false });
+const outputValidators = new Map(TOOLS.map(tool => [tool.name, ajv.compile(tool.outputSchema)]));
+
 export function caller(app: App, token: string | null) {
   const headers = (extra: Record<string, string> = {}) => ({ ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json", ...extra });
   let id = 0;
@@ -213,6 +219,9 @@ export function caller(app: App, token: string | null) {
       const response = await fetch(`${app.url}/mcp`, { method: "POST", headers: headers(extra), body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } }) });
       const body = await response.json() as { result?: { content: { text: string }[]; structuredContent: Record<string, unknown>; isError?: boolean }; error?: unknown };
       if (!body.result) throw new Error(`${name} answered ${response.status} without a result: ${JSON.stringify(body)}`);
+      // Clients such as Claude Code reject a result whose structuredContent does not match the tool's outputSchema, error results included.
+      const validate = outputValidators.get(name);
+      if (validate && !validate(body.result.structuredContent)) throw new Error(`${name}'s structuredContent does not match its outputSchema: ${ajv.errorsText(validate.errors)}\n${JSON.stringify(body.result.structuredContent)}`);
       return { text: body.result.content[0]!.text, data: body.result.structuredContent, isError: body.result.isError === true };
     },
   };
