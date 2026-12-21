@@ -137,6 +137,21 @@ test("content the recordings did not hold converts: images, Anthropic's blocks, 
   const [tagged] = storedSpans(export_("ai.generateText.doGenerate", { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "gpt-5", "ai.model.provider": "openai.chat", "ai.telemetry.metadata.openmerit.task": "support/triage" })).spans;
   assert.deepEqual([attribute(tagged, "openmerit.task"), attribute(tagged, "ai.telemetry.metadata.openmerit.task")], ["support/triage", undefined], "the AI SDK's telemetry metadata names the task");
 
+  // The capture package's raw requests: Anthropic's output_config and redacted thinking, and an OpenAI function without parameters.
+  const [claude] = storedSpans(export_("chat claude-sonnet-5", {
+    "openmerit.capture.api": "anthropic.messages", "server.address": "api.anthropic.com",
+    "openmerit.raw.request": JSON.stringify({ model: "claude-sonnet-5", max_tokens: 400, output_config: { effort: "low", format: { type: "json_schema", schema: { type: "object" } } },
+      messages: [{ role: "user", content: "Classify" }, { role: "assistant", content: [{ type: "redacted_thinking", data: "x" }, { type: "text", text: "{}" }] }, { role: "user", content: "Again" }] }),
+    "openmerit.raw.response": JSON.stringify({ content: [{ type: "text", text: "{\"ok\":true}" }], stop_reason: "end_turn" }),
+  })).spans;
+  assert.deepEqual([attribute(claude, "gen_ai.output.type"), attribute(claude, "openmerit.output.schema"), attribute(claude, "gen_ai.request.reasoning.level"), attribute(claude, "server.address"), typeof replayed(claude as StoredCall)],
+    ["json", { type: "object" }, "low", "api.anthropic.com", "object"]);
+  const [noParameters] = storedSpans(export_("chat gpt-5", {
+    "openmerit.capture.api": "openai.chat.completions", "openmerit.raw.request": JSON.stringify({ model: "gpt-5", messages: [{ role: "user", content: "Now?" }], tools: [{ type: "function", function: { name: "now" } }] }),
+    "openmerit.raw.response": JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "now", arguments: "{}" } }] }, finish_reason: "tool_calls" }] }),
+  })).spans;
+  assert.deepEqual([attribute(noParameters, "gen_ai.provider.name"), (replayed(noParameters as StoredCall) as { tools: unknown }).tools], ["openai", [["now", ""]]]);
+
   const [current] = storedSpans(export_("chat gpt-5", { "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-5", "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Hi" })).spans;
   assert.deepEqual([attribute(current, "gen_ai.output.messages"), attribute(current, "ai.response.text")], [undefined, "Hi"]);
 });
