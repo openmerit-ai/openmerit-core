@@ -124,7 +124,7 @@ test("a self-hosted server stores OTLP exports in the project of the ingest key 
     assert.equal((await otlp(app, bareKey, ProtobufTraceSerializer.serializeRequest(exporter.getFinishedSpans())!, PROTOBUF)).status, 200);
     const unset = await local.tool("openmerit_captures", { project: "Bare" });
     assert.deepEqual((unset.data.calls as Row[]).map(row => row.missing), [["prompt", "answer", "task"], ["task"]]);
-    assert.match(unset.text, /1 of 2 calls arrived without a prompt\. .*OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true/);
+    assert.match(unset.text, /1 of 2 calls arrived without a prompt\. .*OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only/);
     assert.match(unset.text, /2 of 2 calls arrived without a task\. Set the attribute openmerit\.task/);
 
     // Requests the endpoint refuses, with statuses OTLP clients do not retry.
