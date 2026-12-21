@@ -96,6 +96,12 @@ export const textOf = (message: AssistantMessage) => message.content.flatMap(par
 export const toolCallsOf = (message: AssistantMessage): ToolCall[] =>
   message.content.flatMap(part => (part.type === "toolCall" ? [{ id: part.id, name: part.name, arguments: JSON.stringify(part.arguments) }] : []));
 
+/** A metered call's answer in provider-neutral terms. */
+export function completionOf(answer: ModelCall): Completion {
+  const base = { status: answer.status, text: textOf(answer.message), toolCalls: toolCallsOf(answer.message), truncated: answer.message.stopReason === "length", usage: answer.usage, costUsd: answer.costUsd, costIsEstimate: answer.costIsEstimate, latencyMs: answer.latencyMs };
+  return answer.ok ? { ...base, ok: true } : { ...base, ok: false, ...(answer.error ? { error: answer.error } : {}) };
+}
+
 /** Pi's error text without its status prefix, with a JSON error body read as its message. */
 function errorText(text: string): string {
   const body = text.replace(/^\d{3}\s*:?\s*/, "");
@@ -134,7 +140,8 @@ export function createClient(endpoints: readonly EndpointConfig[], options: { fe
       id: name, name, provider: endpoint.kind === "openai-compatible" ? endpoint.id : endpoint.kind,
       // Pi's Anthropic client adds /v1 itself.
       api: anthropic ? "anthropic-messages" : "openai-completions", baseUrl: anthropic ? baseUrl.replace(/\/v1$/, "") : baseUrl,
-      input: ["text"], reasoning: false, contextWindow: price?.contextLength ?? 128_000, maxTokens: DEFAULT_OUTPUT_TOKENS,
+      // Pi swaps images for a placeholder on a model that does not take them. No eval sends images; a replayed call may.
+      input: price?.vision ? ["text", "image"] : ["text"], reasoning: false, contextWindow: price?.contextLength ?? 128_000, maxTokens: DEFAULT_OUTPUT_TOKENS,
       cost: { input: price?.inputPerM ?? 0, output: price?.outputPerM ?? 0, cacheRead: 0, cacheWrite: 0 },
       // OpenAI's own API takes max_completion_tokens and `store`; other compatible APIs know max_tokens best.
       ...(anthropic || baseUrl.includes("api.openai.com") ? {} : { compat: { maxTokensField: "max_tokens", supportsStore: false } }),
@@ -251,8 +258,7 @@ export function createClient(endpoints: readonly EndpointConfig[], options: { fe
         ...(request.tools?.length ? { tools: request.tools.map(tool => ({ name: tool.name, description: tool.description ?? "", parameters: schemaOf(tool.parameters) })) } : {}),
       };
       const answer = await call({ endpoint: request.endpoint, model: request.model, context, ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}) }, meter);
-      const base = { status: answer.status, text: textOf(answer.message), toolCalls: toolCallsOf(answer.message), truncated: answer.message.stopReason === "length", usage: answer.usage, costUsd: answer.costUsd, costIsEstimate: answer.costIsEstimate, latencyMs: answer.latencyMs };
-      return answer.ok ? { ...base, ok: true } : { ...base, ok: false, ...(answer.error ? { error: answer.error } : {}) };
+      return completionOf(answer);
     },
   };
 }
