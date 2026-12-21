@@ -45,7 +45,7 @@ const ORDER = ["prompt", "answer", "task"];
 const CONTENT = "Most instrumentations record prompts and answers only when asked: set OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental and OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only (OpenTelemetry's own; true puts them in log events, which the server does not take), TRACELOOP_TRACE_CONTENT=true (OpenLLMetry), or recordInputs and recordOutputs in the Vercel AI SDK's experimental_telemetry.";
 const FIXES: Record<string, string> = {
   prompt: CONTENT, answer: CONTENT,
-  task: "Set the attribute openmerit.task to the call site's agent/task on the model call's own span; a parent span's attributes do not reach it. In the Vercel AI SDK, pass experimental_telemetry: { isEnabled: true, metadata: { \"openmerit.task\": \"support/triage\" } }.",
+  task: "Set the attribute openmerit.task to the call site's agent/task on the model call's own span; a parent span's attributes do not reach it. In the Vercel AI SDK, pass experimental_telemetry: { isEnabled: true, metadata: { \"openmerit.task\": \"support/triage\" } }. Calls imported from Langfuse get theirs from the import's rules: openmerit_import lists the calls no rule matched.",
 };
 
 const feedbackLine = (item: Feedback) => `${item.name}${item.value === undefined ? "" : ` ${String(item.value)}`}${item.comment ? ` "${clip(item.comment, 60)}"` : ""}${item.traceId ? " (on the run)" : ""}`;

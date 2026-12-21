@@ -1,0 +1,72 @@
+{
+  "data": [
+    {
+      "id": "960dbc38-7237-410f-802a-c803afc4700d",
+      "projectId": "lf-project",
+      "name": "verdict",
+      "source": "API",
+      "timestamp": "2026-12-21T18:14:01.578Z",
+      "environment": "default",
+      "createdAt": "2026-12-21T18:14:02.000Z",
+      "updatedAt": "2026-12-21T18:14:01.697Z",
+      "comment": null,
+      "configId": null,
+      "metadata": {},
+      "authorUserId": null,
+      "queueId": null,
+      "subject": {
+        "kind": "observation",
+        "id": "c8aaeb44d5cfa58b",
+        "traceId": "286b8558516bf60bb2011f96d8eb0a77"
+      },
+      "dataType": "CATEGORICAL",
+      "value": "correct"
+    },
+    {
+      "id": "cdaf39e5-8483-49f5-b6dc-170b17ccb44c",
+      "projectId": "lf-project",
+      "name": "rating",
+      "source": "API",
+      "timestamp": "2026-12-21T18:14:01.511Z",
+      "environment": "default",
+      "createdAt": "2026-12-21T18:14:02.000Z",
+      "updatedAt": "2026-12-21T18:14:01.623Z",
+      "comment": null,
+      "configId": null,
+      "metadata": {},
+      "authorUserId": null,
+      "queueId": null,
+      "subject": {
+        "kind": "trace",
+        "id": "286b8558516bf60bb2011f96d8eb0a77"
+      },
+      "dataType": "NUMERIC",
+      "value": 4
+    },
+    {
+      "id": "d624b5d2-7d22-480a-9dd2-0bbef278fd2d",
+      "projectId": "lf-project",
+      "name": "thumbs",
+      "source": "API",
+      "timestamp": "2026-12-21T18:14:01.408Z",
+      "environment": "default",
+      "createdAt": "2026-12-21T18:14:02.000Z",
+      "updatedAt": "2026-12-21T18:14:01.557Z",
+      "comment": "Right answer",
+      "configId": null,
+      "metadata": {},
+      "authorUserId": null,
+      "queueId": null,
+      "subject": {
+        "kind": "observation",
+        "id": "77c1c67414da11c1",
+        "traceId": "286b8558516bf60bb2011f96d8eb0a77"
+      },
+      "dataType": "BOOLEAN",
+      "value": true
+    }
+  ],
+  "meta": {
+    "limit": 50
+  }
+}
