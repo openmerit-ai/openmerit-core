@@ -240,6 +240,32 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
+    name: "openmerit_import", title: "OpenMerit: import calls from Langfuse",
+    description: "Copies the project's production calls and their scores from Langfuse into OpenMerit, every hour, going back 90 days on the first sync; without arguments, lists the project's imports and the last week's calls that have no task. Imported calls get their tasks from rules: give each call site's agent/task a rule on what Langfuse recorded for its calls (the generation's name, the trace's name, a tag or metadata), the first matching rule wins, and a call with metadata openmerit.task keeps that. Add an import only when the user asked to import from Langfuse. Never write the secret key in the chat: run it as a shell command that reads it from the application's environment, such as openmerit import --source langfuse --base-url \"$LANGFUSE_BASE_URL\" --public-key \"$LANGFUSE_PUBLIC_KEY\" --secret-key \"$LANGFUSE_SECRET_KEY\" --rules @rules.json. Adding an import, or changing its rules, syncs it now; check the calls arrived with openmerit_captures.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      source: { type: "string", enum: ["langfuse"], description: "Add an import from this service, with base_url, public_key and secret_key. Adding one with the same address and public key again replaces its secret key, and its rules when given" },
+      base_url: { type: "string", description: "The Langfuse address, such as https://cloud.langfuse.com, https://us.cloud.langfuse.com or a self-hosted one" },
+      public_key: { type: "string", description: "The Langfuse project's public key, pk-lf-…" },
+      secret_key: { type: "string", description: "The Langfuse project's secret key, sk-lf-…, read from the environment by the shell, never written in the chat" },
+      rules: { type: "array", description: "Replaces the import's rules: each { task: \"agent/task\" } with one or more of name, traceName, tag and metadata ({ key: value }) to match. Calls imported in the last 90 days get their new tasks on the sync that follows", items: { type: "object" } },
+      id: { type: "string", description: "An import's ID, from the listing: to change its rules, sync it now or remove it" },
+      sync: { type: "boolean", description: "With id: sync the import now instead of at the next hour" },
+      remove: { type: "boolean", description: "With id: remove the import. The calls it imported stay until their retention ends" },
+      project: { type: "string", description: "The OpenMerit project the calls go in, by name or ID. Default: the default project" },
+    } },
+    outputSchema: { type: "object", properties: {
+      imports: { type: "array", description: "The project's imports, without their secret keys", items: { type: "object", properties: {
+        id: string, source: string, baseUrl: string, publicKey: string, rules: { type: "array", items: { type: "object" } }, calls: { type: "number", description: "Calls the last sync read, or the current one so far" }, feedback: { type: "number", description: "Feedback the last sync read, or the current one so far" },
+        syncedTo: nullableString, lastSyncAt: nullableString, lastError: nullableString, syncing: { type: "boolean" },
+      } } },
+      unassigned: { type: "array", description: "The last week's calls with no task, by system prompt, with what a rule could match", items: { type: "object", properties: {
+        calls: { type: "number" }, latest: strings, system: string, name: nullableString, traceName: nullableString, tags: strings, metadata: { type: ["object", "null"] }, model: nullableString,
+      } } },
+      removed: string,
+    } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
     name: "openmerit_captures", title: "OpenMerit: read back captured calls",
     description: "Lists the latest model calls the user's application sent to OpenMerit as traces, newest first, each with its task, model, tokens, cost, a preview of its prompt and answer, and its feedback; with call_id, shows one call in full. Call it after setting up trace capture and running the application once, to check that a real call arrived with its prompt, answer and task: problems names what is missing and what to change. Capture is set up only once a call arrives whole.",
     inputSchema: { type: "object", additionalProperties: false, properties: {

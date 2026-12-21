@@ -78,6 +78,9 @@ export const DEFAULT_RETENTION: Retention = { contentDays: 90, metadataDays: 396
 /** Calls, tokens and cost of one task on one model. `costUsd` adds the costs the calls reported, and is null when none did. */
 export interface Usage { task: string | null; model: string | null; calls: number; errors: number; inputTokens: number; outputTokens: number; costUsd: number | null }
 
+/** Calls with no task that share system instructions: null when they had none. */
+export interface Unassigned { instructions: unknown; calls: number; latest: string[] }
+
 /** Something the store would not keep, and why, in one sentence. */
 export interface Rejected { id: string; reason: string }
 
@@ -99,6 +102,12 @@ export interface TraceStore {
   calls(scope: Scope, query?: { task?: string; model?: string; from?: string; to?: string; limit?: number }): Promise<StoredCall[]>;
   /** Calls, tokens and cost by task and model, between `from` (inclusive) and `to` (exclusive). */
   usage(scope: Scope, range: { from: string; to: string }): Promise<Usage[]>;
+  /**
+   * Model calls with no task between `from` and `to` (at most 31 days apart), grouped by their system
+   * instructions, most calls first: up to `limit` groups (default 10), each with the IDs of its latest
+   * three calls. Calls whose content has expired are not counted.
+   */
+  unassigned(scope: Scope, range: { from: string; to: string; limit?: number }): Promise<Unassigned[]>;
   /**
    * Stores feedback; one already stored, by its ID, is replaced, and its call need not be stored yet.
    * Feedback the store cannot keep is rejected with the reason, and the rest is still stored. Its comment
@@ -468,6 +477,26 @@ export async function traceStore(database: Database, options: { retention?: Rete
          FROM openmerit.spans WHERE account_id = $1 AND project_id = $2 AND operation <> 'execute_tool' AND start_time >= $3::timestamptz AND start_time < $4::timestamptz AND day >= $5::date AND day <= $6::date
          GROUP BY task, model ORDER BY task NULLS LAST, model NULLS LAST`, [scope.accountId, scope.projectId, from, to, from.slice(0, 10), to.slice(0, 10)]);
       return rows.map(row => ({ task: row.task, model: row.model, calls: row.calls, errors: row.errors, inputTokens: row.input_tokens, outputTokens: row.output_tokens, costUsd: row.cost_usd }));
+    },
+
+    async unassigned(scope, range) {
+      const from = argument(range.from, "from"), to = argument(range.to, "to");
+      if (Date.parse(to) - Date.parse(from) > 31 * DAY_MS) throw new Error("from and to must be at most 31 days apart");
+      if (to <= from) return [];
+      // The days are written into the statement, as withContent does, so Postgres locks only their partitions.
+      const days: string[] = [];
+      for (let day = from.slice(0, 10); day <= to.slice(0, 10); day = shift(day, 1)) days.push(`'${day}'`);
+      const limit = typeof range.limit === "number" && Number.isFinite(range.limit) ? Math.max(1, Math.min(Math.trunc(range.limit), 100)) : 10;
+      const rows = await database.query<{ hash: string | null; calls: number; latest: string[] }>(`SELECT c.instructions AS hash, count(*)::int AS calls,
+          (array_agg(s.id ORDER BY s.start_time DESC, s.id))[1:3] AS latest
+        FROM openmerit.spans s JOIN openmerit.content c ON c.account_id = s.account_id AND c.project_id = s.project_id AND c.day = s.day AND c.id = s.id
+        WHERE s.account_id = $1 AND s.project_id = $2 AND s.task IS NULL AND s.operation <> 'execute_tool' AND s.start_time >= $3::timestamptz AND s.start_time < $4::timestamptz
+          AND s.day IN (${days.join(", ")}) AND c.day IN (${days.join(", ")})
+        GROUP BY c.instructions ORDER BY calls DESC, hash NULLS LAST LIMIT $5`, [scope.accountId, scope.projectId, from, to, limit]);
+      const hashes = rows.flatMap(row => (row.hash ? [row.hash] : []));
+      const bodies = new Map(hashes.length ? (await database.query<{ hash: string; body: unknown }>(`SELECT hash, body FROM openmerit.shared
+        WHERE account_id = $1 AND project_id = $2 AND hash IN (SELECT json_array_elements_text($3::json))`, [scope.accountId, scope.projectId, JSON.stringify(hashes)])).map(row => [row.hash, row.body]) : []);
+      return rows.map(row => ({ instructions: row.hash ? bodies.get(row.hash) ?? null : null, calls: row.calls, latest: row.latest }));
     },
 
     async addFeedback(scope, feedback) {

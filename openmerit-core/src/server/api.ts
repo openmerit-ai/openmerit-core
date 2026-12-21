@@ -20,6 +20,7 @@ import type { Answers } from "./actors/job.ts";
 import type { Case, TaskBundle } from "../ranking/index.ts";
 import { isSubscriptionProvider } from "./subscriptions.ts";
 import { createIngestKey, ingestKeyNameProblem, ingestKeys, revokeIngestKey, revokeIngestKeys } from "./ingest.ts";
+import { removeImports } from "./imports.ts";
 import type { EndpointKind } from "../ranking/index.ts";
 
 type Json = Record<string, unknown>;
@@ -239,7 +240,11 @@ export function apiRoutes(deps: AppDeps) {
     if ((match = /^\/api\/projects\/([\w-]+)$/.exec(path)) && method === "DELETE") {
       const denied = admin(); if (denied) return denied;
       const deleted = await account.deleteProject(match[1]!);
-      if (deleted.ok && deps.traces) await revokeIngestKeys(await deps.traces(), { accountId: who.accountId, projectId: match[1]! });
+      if (deleted.ok && deps.traces) {
+        const traces = await deps.traces(), scope = { accountId: who.accountId, projectId: match[1]! };
+        await revokeIngestKeys(traces, scope);
+        await removeImports(traces, scope);
+      }
       return deleted.ok ? json(200, { deleted: true }) : error(deleted.status, deleted.error);
     }
 
@@ -590,7 +595,11 @@ export function apiRoutes(deps: AppDeps) {
       const denied = admin() ?? recent(who); if (denied) return denied;
       const held = await hold("Delete everything in this account", ["Every task, eval, run, guardrail, endpoint and key. This cannot be undone"], null, "reverify"); if (held) return held;
       // First, so a trace database that is down stops the delete before anything is gone.
-      if (deps.traces) await revokeIngestKeys(await deps.traces(), { accountId: who.accountId });
+      if (deps.traces) {
+        const traces = await deps.traces();
+        await revokeIngestKeys(traces, { accountId: who.accountId });
+        await removeImports(traces, { accountId: who.accountId });
+      }
       const [tasks, jobs] = await Promise.all([account.tasks(), account.jobs({ limit: 100_000 })]);
       await client.catalogue.getOrCreate(["global"]).unsubscribe({ accountId: who.accountId });
       for (const job of jobs) await client.job.get([job.id]).destroy().catch(() => null);

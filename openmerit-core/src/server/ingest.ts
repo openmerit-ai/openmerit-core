@@ -4,10 +4,11 @@
 // database (config.traces). The store opens on first use, so a server that never takes traces never
 // starts PGlite.
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { bearer } from "./auth.ts";
 import type { Config } from "./config.ts";
+import { IMPORT_SCHEMA, scheduleImports, type ImportOptions } from "./imports.ts";
 import { ingestKeyHash, newIngestKey } from "./keys.ts";
 import { otlpResponse, readOtlp, storedSpans } from "../traces/otlp.ts";
 import { pglite, postgres, traceStore, type Database, type Rejected, type Scope, type TraceStore } from "../traces/store.ts";
@@ -33,30 +34,43 @@ const KEYS = [
   "CREATE INDEX IF NOT EXISTS ingest_keys_scope ON openmerit.ingest_keys (account_id, project_id)",
 ];
 
-/** The trace store the configuration names, or null when it names none. */
-export function tracesFrom(config: Pick<Config, "traces">): OpenTraces | null {
+/**
+ * The trace store the configuration names, or null when it names none. A store that already holds
+ * traces is opened soon after the server starts, so its imports keep syncing without waiting for a request.
+ */
+export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | "allowPrivateEndpoints">): OpenTraces | null {
   const where = config.traces;
   if (!where) return null;
-  return opener(async () => {
+  // The key is read when it is used: the server sets a self-hosted one after reading the configuration.
+  const traces = opener(async () => {
     if ("databaseUrl" in where) return postgres(where.databaseUrl);
     mkdirSync(where.directory, { recursive: true, mode: 0o700 });
     return pglite(where.directory);
-  });
+  }, { key: () => config.keyEncryptionKey, allowPrivate: config.allowPrivateEndpoints });
+  if ("databaseUrl" in where || existsSync(where.directory)) {
+    setTimeout(() => { traces().catch((error: unknown) => console.error("Opening the trace store failed:", error)); }, 10_000).unref();
+  }
+  return traces;
 }
 
-/** Opens the store on `open`'s database on first use, adds the ingest keys' table, and expires old traces then and daily. */
-export function opener(open: () => Promise<Database>): OpenTraces {
+/**
+ * Opens the store on `open`'s database on first use, adds the ingest keys' and imports' tables, and
+ * expires old traces then and daily. With `imports`, it also syncs the imports that are due, then and
+ * every few minutes.
+ */
+export function opener(open: () => Promise<Database>, imports?: ImportOptions): OpenTraces {
   let opening: Promise<Traces> | null = null;
   return () => opening ??= (async () => {
     const database = await open();
     let store: TraceStore;
     try {
       store = await traceStore(database);
-      for (const statement of KEYS) await database.query(statement);
+      for (const statement of [...KEYS, ...IMPORT_SCHEMA]) await database.query(statement);
     } catch (error) { await database.close().catch(() => {}); throw error; }
     const expire = () => { store.expire().catch((error: unknown) => console.error("Expiring traces failed:", error)); };
     expire();
     setInterval(expire, DAY_MS).unref();
+    if (imports) scheduleImports({ store, database }, imports);
     return { store, database };
   })().catch((error: unknown) => { opening = null; throw error; });
 }

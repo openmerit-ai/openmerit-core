@@ -36,6 +36,7 @@ export const HELP = [
     ["retire", "Stop re-running a task"],
     ["ingest-key", "Make or list a project's key for sending traces (self-hosted)"],
     ["captures", "Read back the calls your application sent as traces (self-hosted)"],
+    ["import", "Import calls and scores from Langfuse, with rules for their tasks (self-hosted)"],
     ["feedback", "Report a problem with OpenMerit's tools to the team (openmerit.ai)"],
   ]),
   section("Server", [
