@@ -134,6 +134,9 @@ test("content the recordings did not hold converts: images, Anthropic's blocks, 
     [{ type: "function", name: "lookup_order", description: "Looks an order up", parameters: { type: "object" } }], undefined,
   ]);
 
+  const [tagged] = storedSpans(export_("ai.generateText.doGenerate", { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "gpt-5", "ai.model.provider": "openai.chat", "ai.telemetry.metadata.openmerit.task": "support/triage" })).spans;
+  assert.deepEqual([attribute(tagged, "openmerit.task"), attribute(tagged, "ai.telemetry.metadata.openmerit.task")], ["support/triage", undefined], "the AI SDK's telemetry metadata names the task");
+
   const [current] = storedSpans(export_("chat gpt-5", { "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-5", "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Hi" })).spans;
   assert.deepEqual([attribute(current, "gen_ai.output.messages"), attribute(current, "ai.response.text")], [undefined, "Hi"]);
 });

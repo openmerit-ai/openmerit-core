@@ -240,6 +240,29 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
+    name: "openmerit_captures", title: "OpenMerit: read back captured calls",
+    description: "Lists the latest model calls the user's application sent to OpenMerit as traces, newest first, each with its task, model, tokens, cost, a preview of its prompt and answer, and its feedback; with call_id, shows one call in full. Call it after setting up trace capture and running the application once, to check that a real call arrived with its prompt, answer and task: problems names what is missing and what to change. Capture is set up only once a call arrives whole.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      task: { type: "string", description: "Only this task's calls, by the openmerit.task the application set, such as \"support/triage\"" },
+      model: { type: "string", description: "Only calls to this model, as the application named it" },
+      from: { type: "string", description: "Only calls since this time, ISO 8601 with a time zone, such as 2026-12-21T00:00:00Z" },
+      limit: { type: "number", description: "How many calls, 1 to 100. Default: 10" },
+      call_id: { type: "string", description: "One call's ID, from a listing, to show in full: its messages, tools, settings, usage and raw request" },
+      project: { type: "string", description: "The OpenMerit project, by name or ID. Default: the default project" },
+    } },
+    outputSchema: { type: "object", properties: {
+      calls: { type: "array", items: { type: "object", properties: {
+        id: string, traceId: string, time: string, task: nullableString, model: nullableString, inputTokens: nullableNumber, outputTokens: nullableNumber, costUsd: nullableNumber,
+        error: nullableString, prompt: string, answer: string, missing: { ...strings, description: "What the call arrived without: prompt, answer or task" },
+        feedback: { type: "array", items: { type: "object" } },
+      } } },
+      problems: { ...strings, description: "What the calls arrived without, and how to fix it" },
+      call: { type: "object", description: "With call_id: the call as stored, in the OpenTelemetry GenAI conventions" },
+      feedback: { type: "array", items: { type: "object" } },
+    } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
     name: "openmerit_feedback", title: "OpenMerit: report a problem with these tools",
     description: "Tells the OpenMerit team about a problem with these tools: a result that was wrong, confusing or missing what you needed, an error you could not act on, an instruction you could not follow, or a step that needed a workaround. Call it when that happens, once per problem, then carry on with the user's task. Say what you called, what you expected and what happened instead. The team reads every message, with the organization and coding agent it came from. Never include API keys, secrets, personal data or the user's code; quote only the part of a result that shows the problem. It is not for the user's questions about their results, and it changes nothing in their account.",
     inputSchema: { type: "object", required: ["message"], additionalProperties: false, properties: {

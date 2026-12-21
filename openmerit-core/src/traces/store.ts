@@ -105,8 +105,8 @@ export interface TraceStore {
    * and edited text are content: secrets are removed from them, and they expire with content of their time.
    */
   addFeedback(scope: Scope, feedback: readonly Feedback[]): Promise<{ stored: number; rejected: Rejected[] }>;
-  /** The feedback on these calls, oldest first. */
-  feedback(scope: Scope, callIds: readonly string[]): Promise<Feedback[]>;
+  /** The feedback on these calls and on these runs, by their trace IDs, oldest first. */
+  feedback(scope: Scope, on: { calls?: readonly string[]; runs?: readonly string[] }): Promise<Feedback[]>;
   /**
    * Drops what is past its retention on `now`'s day, and returns the days of content and the months of
    * metadata whose partitions it dropped. Metadata of a month only partly past its retention is deleted
@@ -138,10 +138,14 @@ const SCHEMA = [
     PRIMARY KEY (account_id, project_id, hash)
   )`,
   `CREATE TABLE IF NOT EXISTS openmerit.feedback (
-    account_id text NOT NULL, project_id text NOT NULL, id text NOT NULL, call_id text NOT NULL, time timestamptz NOT NULL, feedback jsonb NOT NULL,
+    account_id text NOT NULL, project_id text NOT NULL, id text NOT NULL, call_id text, trace_id text, time timestamptz NOT NULL, feedback jsonb NOT NULL,
     PRIMARY KEY (account_id, project_id, id)
   )`,
   "CREATE INDEX IF NOT EXISTS feedback_call ON openmerit.feedback (account_id, project_id, call_id)",
+  // Feedback on a run came after the first stores were made: their feedback table gains its column.
+  "ALTER TABLE openmerit.feedback ADD COLUMN IF NOT EXISTS trace_id text",
+  "ALTER TABLE openmerit.feedback ALTER COLUMN call_id DROP NOT NULL",
+  "CREATE INDEX IF NOT EXISTS feedback_trace ON openmerit.feedback (account_id, project_id, trace_id)",
 ];
 
 /** The attributes that are metadata, kept as long as metadata is. Any other attribute is content. */
@@ -475,28 +479,30 @@ export async function traceStore(database: Database, options: { retention?: Rete
           rejected.push({ id: given, reason: error instanceof RangeError ? "It is nested too deeply to store." : "It holds a value JSON cannot hold." });
           continue;
         }
-        const id = text(item.id), callId = text(item.callId), time = instant(item.time);
-        const reason = !plain(sent) ? "It is not feedback." : !id ? "It has no ID." : !callId ? "It names no call." : !time ? "Its time is not an ISO 8601 time with a time zone."
-          : tooLong(id) || tooLong(callId) ? `Its ID or its call's ID is longer than ${LONGEST} bytes.` : null;
+        const id = text(item.id), callId = text(item.callId), traceId = text(item.traceId), time = instant(item.time);
+        const reason = !plain(sent) ? "It is not feedback." : !id ? "It has no ID." : !callId && !traceId ? "It names no call or run: send callId or traceId."
+          : callId && traceId ? "It names both a call and a run: send callId or traceId, not both." : !time ? "Its time is not an ISO 8601 time with a time zone."
+          : tooLong(id) || tooLong(callId ?? traceId) ? `Its ID or the ID of what it is about is longer than ${LONGEST} bytes.` : null;
         if (reason || !id) { rejected.push({ id: given, reason: reason ?? "It has no ID." }); continue; }
         // Only what a person wrote is content. IDs and values are kept as they are: key-shaped IDs are common.
         for (const field of ["comment", "editedText"]) if (typeof item[field] === "string") item[field] = redact(item[field]);
         rows.delete(id);
-        rows.set(id, JSON.stringify({ id, call_id: callId, time, feedback: item }));
+        rows.set(id, JSON.stringify({ id, call_id: callId, trace_id: traceId, time, feedback: item }));
       }
       const sorted = [...rows.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row);
       for (const chunk of chunks(sorted)) {
-        await database.query(`INSERT INTO openmerit.feedback (account_id, project_id, id, call_id, time, feedback)
-          SELECT $1, $2, x.id, x.call_id, x.time, x.feedback FROM json_to_recordset($3::json) AS x(id text, call_id text, time timestamptz, feedback jsonb) ORDER BY x.id
-          ON CONFLICT (account_id, project_id, id) DO UPDATE SET call_id = excluded.call_id, time = excluded.time, feedback = excluded.feedback`, [scope.accountId, scope.projectId, chunk]);
+        await database.query(`INSERT INTO openmerit.feedback (account_id, project_id, id, call_id, trace_id, time, feedback)
+          SELECT $1, $2, x.id, x.call_id, x.trace_id, x.time, x.feedback FROM json_to_recordset($3::json) AS x(id text, call_id text, trace_id text, time timestamptz, feedback jsonb) ORDER BY x.id
+          ON CONFLICT (account_id, project_id, id) DO UPDATE SET call_id = excluded.call_id, trace_id = excluded.trace_id, time = excluded.time, feedback = excluded.feedback`, [scope.accountId, scope.projectId, chunk]);
       }
       return { stored: rows.size, rejected };
     },
 
-    async feedback(scope, callIds) {
-      if (!callIds.length) return [];
-      const rows = await database.query<{ feedback: Feedback }>(`SELECT feedback FROM openmerit.feedback
-        WHERE account_id = $1 AND project_id = $2 AND call_id IN (SELECT jsonb_array_elements_text($3::jsonb)) ORDER BY time, id`, [scope.accountId, scope.projectId, JSON.stringify(callIds)]);
+    async feedback(scope, on) {
+      const calls = on.calls ?? [], runs = on.runs ?? [];
+      if (!calls.length && !runs.length) return [];
+      const rows = await database.query<{ feedback: Feedback }>(`SELECT feedback FROM openmerit.feedback WHERE account_id = $1 AND project_id = $2
+        AND (call_id IN (SELECT jsonb_array_elements_text($3::jsonb)) OR trace_id IN (SELECT jsonb_array_elements_text($4::jsonb))) ORDER BY time, id`, [scope.accountId, scope.projectId, JSON.stringify(calls), JSON.stringify(runs)]);
       return rows.map(row => row.feedback);
     },
 

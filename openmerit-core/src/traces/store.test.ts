@@ -72,7 +72,7 @@ function suite(driver: string, open: () => Promise<Database>, concurrent = true)
     const theirs = call("a", `${TODAY}T09:00:00.000Z`, { "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Another project's question" }] }] });
     await traces.write(project, [call("p", `${TODAY}T09:00:00.000Z`), theirs]);
     await traces.addFeedback(project, [{ id: "f-p", callId: "a", kind: "explicit", name: "thumbs", value: true, time: `${TODAY}T09:01:00.000Z` }]);
-    assert.deepEqual([await traces.span(project, "a"), await traces.span(mine, "a"), await traces.span(mine, "p"), (await traces.calls(project)).map(item => item.id), (await traces.feedback(mine, ["a"])).length],
+    assert.deepEqual([await traces.span(project, "a"), await traces.span(mine, "a"), await traces.span(mine, "p"), (await traces.calls(project)).map(item => item.id), (await traces.feedback(mine, { calls: ["a"] })).length],
       [theirs, full, null, ["a", "p"], 0], "another project of the account sees only its own, under the same call ID too");
     assert.deepEqual((await traces.usage(project, { from: `${TODAY}T00:00:00Z`, to: "2026-12-22T00:00:00Z" })).map(row => row.calls), [2]);
     assert.deepEqual((await traces.span(project, "p") as StoredCall).attributes["gen_ai.tool.definitions"], TOOLS, "shared content is found in its own project");
@@ -215,9 +215,9 @@ function suite(driver: string, open: () => Promise<Database>, concurrent = true)
     const traces = await store(), mine = scope();
     const insert = "INSERT INTO openmerit.feedback (account_id, project_id, id, call_id, time, feedback) VALUES ($1, 'default', $2, 'a', now(), '{}')";
     await assert.rejects(shared.transaction(async tx => { await tx.query(insert, [mine.accountId, "f1"]); throw new Error("stop"); }), /stop/);
-    assert.deepEqual(await traces.feedback(mine, ["a"]), []);
+    assert.deepEqual(await traces.feedback(mine, { calls: ["a"] }), []);
     await shared.transaction(async tx => { await tx.query(insert, [mine.accountId, "f2"]); });
-    assert.equal((await traces.feedback(mine, ["a"])).length, 1, "and one that succeeds keeps them");
+    assert.equal((await traces.feedback(mine, { calls: ["a"] })).length, 1, "and one that succeeds keeps them");
   });
 
   test(`${driver}: system instructions and tool definitions are stored once for the calls that share them`, async () => {
@@ -238,18 +238,36 @@ function suite(driver: string, open: () => Promise<Database>, concurrent = true)
     const edit: Feedback = { id: "f2", callId: "a", kind: "implicit", name: "edited", editedText: "It ships Monday.", time: `${TODAY}T09:04:00.000Z` };
     const review: Feedback = { id: "f3", callId: "b", kind: "review", name: "verdict", value: "right", time: `${TODAY}T11:00:00.000Z` };
     assert.deepEqual(await traces.addFeedback(mine, [thumbs, edit, review]), { stored: 3, rejected: [] });
-    assert.deepEqual(await traces.feedback(mine, ["a"]), [edit, { ...thumbs, comment: "Wrong order. My key is [redacted]" }], "oldest first, before its call is stored, with secrets removed");
+    assert.deepEqual(await traces.feedback(mine, { calls: ["a"] }), [edit, { ...thumbs, comment: "Wrong order. My key is [redacted]" }], "oldest first, before its call is stored, with secrets removed");
     await traces.addFeedback(mine, [{ ...review, value: "wrong" }]);
-    assert.deepEqual(await traces.feedback(mine, ["b", "a"]), [edit, { ...thumbs, comment: "Wrong order. My key is [redacted]" }, { ...review, value: "wrong" }], "sent again, it replaces the first");
-    assert.deepEqual([await traces.feedback(mine, []), await traces.feedback(mine, ["c"]), await traces.feedback(scope(), ["a"])], [[], [], []]);
+    assert.deepEqual(await traces.feedback(mine, { calls: ["b", "a"] }), [edit, { ...thumbs, comment: "Wrong order. My key is [redacted]" }, { ...review, value: "wrong" }], "sent again, it replaces the first");
+    assert.deepEqual([await traces.feedback(mine, { calls: [] }), await traces.feedback(mine, { calls: ["c"] }), await traces.feedback(scope(), { calls: ["a"] })], [[], [], []]);
     const keyShaped: Feedback = { id: "pk-feedback-000001", callId: "pk-lookup-service-1", kind: "explicit", name: "label", value: "sk-label-00000001", by: "sk-user-12345678", time: `${TODAY}T12:00:00.000Z` };
     assert.deepEqual(await traces.addFeedback(mine, [{ ...review, id: "f4", callId: "" }, { ...review, id: "f5", time: `${TODAY} 11:00` }, keyShaped]),
-      { stored: 1, rejected: [{ id: "f4", reason: "It names no call." }, { id: "f5", reason: "Its time is not an ISO 8601 time with a time zone." }] }, "each is rejected alone");
-    assert.deepEqual(await traces.feedback(mine, ["pk-lookup-service-1"]), [keyShaped], "IDs and values are kept as they were sent");
+      { stored: 1, rejected: [{ id: "f4", reason: "It names no call or run: send callId or traceId." }, { id: "f5", reason: "Its time is not an ISO 8601 time with a time zone." }] }, "each is rejected alone");
+    assert.deepEqual(await traces.feedback(mine, { calls: ["pk-lookup-service-1"] }), [keyShaped], "IDs and values are kept as they were sent");
+    // Feedback on a whole run, by its trace ID, as an app behind an OpenTelemetry exporter knows it.
+    const run: Feedback = { id: "f7", traceId: "0af7651916cd43dd8448eb211c80319c", kind: "explicit", name: "thumbs", value: true, time: `${TODAY}T08:00:00.000Z` };
+    assert.deepEqual(await traces.addFeedback(mine, [run, { ...run, id: "f8", callId: "a" }]), { stored: 1, rejected: [{ id: "f8", reason: "It names both a call and a run: send callId or traceId, not both." }] });
+    assert.deepEqual([await traces.feedback(mine, { runs: [run.traceId!] }), (await traces.feedback(mine, { calls: ["b"], runs: [run.traceId!] })).map(item => item.id), await traces.feedback(mine, { runs: ["a"] })],
+      [[run], ["f7", "f3"], []], "read by its run, beside a call's, and a call's ID is not a run's");
     await traces.addFeedback(mine, [{ ...edit, id: "f6", "source\u0000": "app" } as Feedback]);
-    assert.deepEqual((await traces.feedback(mine, ["a"])).find(item => item.id === "f6"), { ...edit, id: "f6", source: "app" }, "NUL characters are removed from keys too");
+    assert.deepEqual((await traces.feedback(mine, { calls: ["a"] })).find(item => item.id === "f6"), { ...edit, id: "f6", source: "app" }, "NUL characters are removed from keys too");
   });
 }
+
+test("a store made before feedback could name a run opens, and takes feedback on a run", async () => {
+  const database = await pglite();
+  try {
+    await database.query("CREATE SCHEMA openmerit");
+    await database.query(`CREATE TABLE openmerit.feedback (account_id text NOT NULL, project_id text NOT NULL, id text NOT NULL, call_id text NOT NULL, time timestamptz NOT NULL, feedback jsonb NOT NULL,
+      PRIMARY KEY (account_id, project_id, id))`);
+    const traces = await traceStore(database), mine = { accountId: "a", projectId: "p" };
+    const run: Feedback = { id: "f", traceId: "0af7651916cd43dd8448eb211c80319c", kind: "explicit", name: "thumbs", value: true, time: new Date().toISOString() };
+    assert.deepEqual(await traces.addFeedback(mine, [run]), { stored: 1, rejected: [] });
+    assert.deepEqual(await traces.feedback(mine, { runs: [run.traceId!] }), [run]);
+  } finally { await database.close(); }
+});
 
 suite("PGlite", () => pglite());
 
@@ -280,7 +298,7 @@ test("content expires after its days, metadata after its own, and what they poin
     { id: "f0", callId: "first", kind: "explicit", name: "thumbs", value: true, time: "2026-01-10T20:00:00.000Z" },
     { id: "f1", callId: "first", kind: "explicit", name: "thumbs", value: false, comment: "Late again.", time: "2026-01-11T08:00:00.000Z" },
   ]);
-  const comments = async () => (await traces.feedback(mine, ["first"])).map(item => [item.id, item.comment ?? null]);
+  const comments = async () => (await traces.feedback(mine, { calls: ["first"] })).map(item => [item.id, item.comment ?? null]);
   today = "2026-03-01";
   await traces.write(mine, [second]);
   assert.equal(await sharedRows(), 3, "the instructions both calls share, and each call's tools");

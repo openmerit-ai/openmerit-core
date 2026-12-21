@@ -153,8 +153,10 @@ export type StoredSpan = StoredCall | StoredToolExecution;
  */
 export interface Feedback {
   id: string;
-  /** The `id` of the call it is about. */
-  callId: string;
+  /** The `id` of the call it is about, or, for feedback on a whole run, such as on an agent's answer, `traceId`: one of the two. */
+  callId?: string;
+  /** The `traceId` of the run it is about. An application sending through an OpenTelemetry exporter knows its run's trace ID, from its active span, more often than a model call's span ID. */
+  traceId?: string;
   kind: "explicit" | "implicit" | "review";
   /** What was said or done, as its source names it, such as "thumbs", "rating", "edited", "regenerated", "retried" or "accepted". */
   name: string;

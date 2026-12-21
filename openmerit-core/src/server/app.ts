@@ -10,7 +10,7 @@ import { apiRoutes, cors } from "./api.ts";
 import { LocalAuth, SESSION_COOKIE, type Auth } from "./auth.ts";
 import { planUpdate, type Billing } from "./billing.ts";
 import type { Config } from "./config.ts";
-import { handleOtlp, tracesFrom, type OpenTraces } from "./ingest.ts";
+import { handleFeedback, handleOtlp, tracesFrom, type OpenTraces } from "./ingest.ts";
 import { handleMcp } from "./mcp.ts";
 import { createRegistry, type AppClient, type Registry } from "./registry.ts";
 import { bundledCatalogue, setServices, type Services } from "./services.ts";
@@ -117,6 +117,7 @@ export function createHandler(given: AppDeps): Handler {
       if (path === "/mcp") return await handleMcp(request, deps);
       if (path === "/api/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, deps);
       if (path === "/api/otlp/v1/traces") return await handleOtlp(request, deps.traces);
+      if (path === "/api/feedback") return await handleFeedback(request, deps.traces);
       const answered = await api(request, url);
       if (answered) return answered;
       // Self-hosted, every other GET is the web app.

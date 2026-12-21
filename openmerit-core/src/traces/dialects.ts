@@ -174,6 +174,8 @@ function aiSdk(attributes: Attributes) {
   if (!AI_CALLS.has(operation)) return;
   attributes["gen_ai.operation.name"] = "chat";
   if (!own(attributes, "gen_ai.provider.name")) { const provider = aiProvider(attributes["ai.model.provider"] ?? attributes["gen_ai.system"]); if (provider) attributes["gen_ai.provider.name"] = provider; }
+  // experimental_telemetry's metadata is recorded on every span as ai.telemetry.metadata.<key>, so the task can be set there.
+  move(attributes, "ai.telemetry.metadata.openmerit.task", "openmerit.task");
   move(attributes, "ai.model.id", "gen_ai.request.model");
   move(attributes, "ai.response.model", "gen_ai.response.model");
   move(attributes, "ai.response.id", "gen_ai.response.id");
