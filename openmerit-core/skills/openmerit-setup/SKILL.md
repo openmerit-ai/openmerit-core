@@ -1,11 +1,11 @@
 ---
 name: openmerit-setup
-description: Sets up OpenMerit in a repository by finding its agents, their tasks and the model each task runs on in production, wherever that model is chosen (code defaults, environment variables, database tables, a model registry or an LLM gateway). Sets up read-only access to each source and writes openmerit.json and openmerit.md, a living inventory (Agents > Tasks > Models) that records an event whenever a task's model changes or a task is added or removed. Use when asked to set up OpenMerit, inventory the models a codebase uses, or track model changes.
+description: Sets up OpenMerit in a repository by finding its agents, their tasks and the model each task runs on in production, wherever that model is chosen (code defaults, environment variables, database tables, a model registry or an LLM gateway). Sets up read-only access to each source and writes openmerit.json and openmerit.md, a living inventory (Agents > Tasks > Models) that records an event whenever a task's model changes or a task is added or removed. Optionally sets up capture of the product tasks' production calls for a self-hosted OpenMerit server and proves that calls arrive. Use when asked to set up OpenMerit, inventory the models a codebase uses, track model changes, or send production calls or traces to OpenMerit.
 ---
 
 # OpenMerit setup
 
-The goal is one committed file, `openmerit.json`, that answers "which model does each task run on in production right now, and when did that change?" OpenMerit and coding agents read it to know which tasks exist and what each costs today. Two rules hold throughout:
+The goal is one committed file, `openmerit.json`, that answers "which model does each task run on in production right now, and when did that change?" OpenMerit and coding agents read it to know which tasks exist and what each costs today. Two rules hold for the inventory (steps 1 to 8):
 
 - **Read only.** Every source is read with a credential that cannot write: a read-only database role, a viewer API key, a config file. Never use an application or admin credential, and never write to a production system to test a reader.
 - **Secrets stay out of the repository.** Readers take credentials from environment variables. `openmerit.json` names the variable, never its value.
@@ -176,3 +176,39 @@ OpenMerit measures cheaper models per task, starting from a task spec (its promp
 - **A coding agent with OpenMerit's MCP server** (`openmerit setup` registers it with Claude Code and Codex). For each task the user wants measured, write the bundle from the task's call sites and call `openmerit_recommend` with `agent` set and the task named `agent/task`. Send the model `openmerit.json` records for the `default` scope as `current.model`, and in `codeRefs` the line the model is read from (the env file, the config or the call site). Measuring makes paid model calls, so ask the user before each.
 
 Both name a task the same way, so a task approved in the app and one sent by a coding agent are the same task. Neither reads the sync's events yet: after a `model_changed` event, run the task again from the app or with `openmerit_recommend`, so OpenMerit measures against the new model.
+
+## 9. Capture production calls (when the user asks)
+
+OpenMerit can keep each product task's real calls, with their prompts, answers, cost and the users' feedback, to measure candidate models on real inputs. This step changes production code and sends customers' prompts and answers to an OpenMerit server, so do it only when the user asks for it. It needs step 1's call-site trace and task names; when `.openmerit/callsites.jsonl` does not exist, do step 1 first. Steps 2 to 8 are not needed.
+
+**The server.** Ask the user for the URL of the self-hosted OpenMerit server that production can reach, and a token for it; openmerit.ai does not take calls yet. Run `openmerit` commands against it, with `OPENMERIT_SERVER` and `OPENMERIT_TOKEN` set, not against a server you start locally. The server removes secrets such as API keys before it stores anything, and keeps prompts and answers for 90 days. Ask the user whether personal data must be masked before it leaves the application.
+
+**The key.** Make one ingest key per application and environment with `openmerit_ingest_key` (`openmerit ingest-key --name "<app> production"`). The key is shown once and goes in the application's secret store, never in a committed file: as `OPENMERIT_INGEST_KEY`, beside `OPENMERIT_URL`, for the capture package, or in the exporter's header (`OTEL_EXPORTER_OTLP_HEADERS` only when OpenMerit is its only exporter). Adding production secrets needs the user's approval.
+
+**The way in.** Capture each call site of a task the inventory keeps, and name its task with the inventory's `agent/task`, so captured calls match inventory tasks. Pick the way in from what the call site already has:
+
+- TypeScript calling the OpenAI or Anthropic SDK directly: [`@openmerit/capture`](https://github.com/openmerit-ai/openmerit-core/blob/main/openmerit-core/capture/README.md), which wraps the client once per task, such as `capture.wrapOpenAI(client, { task: "support-api/ticket-triage" })`, and has `mask` for personal data. It is not on npm yet; until it is, use an OpenTelemetry instrumentation such as OpenLLMetry.
+- The Vercel AI SDK: `experimental_telemetry: { isEnabled: true, metadata: { "openmerit.task": "<agent/task>" } }` on each call, exported over OTLP as below.
+- Anything else, in any language: an OpenTelemetry instrumentation of the model SDK, such as OpenLLMetry or OpenTelemetry's own GenAI instrumentations, exported to `<server>/api/otlp/v1/traces` with the header `Authorization: Bearer <key>` (written `Authorization=Bearer%20<key>` in `OTEL_EXPORTER_OTLP_HEADERS`). The server takes OTLP over HTTP only, so set `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf`: Python exports gRPC by default. Turn on content capture, which instrumentations leave off: for OpenTelemetry's own, `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental` and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only`; for OpenLLMetry, `TRACELOOP_TRACE_CONTENT=true`.
+
+When the application already exports traces elsewhere, such as to Datadog, Honeycomb or a collector, leave that exporter as it is and add a second one for OpenMerit: a batch span processor with an OTLP HTTP exporter given the endpoint and header, or a second exporter in its collector. Tell the user. A second exporter takes the endpoint, header and HTTP protocol in its own code or collector config, not from `OTEL_EXPORTER_OTLP_*` variables, which belong to the existing exporter.
+
+The server reads the task only from the model call's own span, which an instrumentation creates inside the SDK. When the code cannot set attributes on that span, wrap the call in a span with `openmerit.task` set, and register a span processor that copies the attribute to every span started inside it. In Python (a Node `SpanProcessor`'s `onStart` does the same):
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import SpanProcessor
+
+class OpenMeritTask(SpanProcessor):
+    def on_start(self, span, parent_context=None):
+        task = getattr(trace.get_current_span(parent_context), "attributes", {}).get("openmerit.task")
+        if task and "openmerit.task" not in span.attributes:
+            span.set_attribute("openmerit.task", task)
+
+# after the SDK TracerProvider is set up
+trace.get_tracer_provider().add_span_processor(OpenMeritTask())
+```
+
+**Feedback.** Where the application already records feedback (thumbs, ratings, edits, regenerations, accepted drafts), send it too, in the format the [OpenMerit README](https://github.com/openmerit-ai/openmerit-core/blob/main/openmerit-core/README.md#server) gives. With the capture package, call `capture.feedback()` with `capture.callId(result)`. With OpenTelemetry, send `POST <server>/api/feedback` with the ingest key and name the run by `traceId`, the trace ID of the span around the call: the model call's span ID is not one the application can read.
+
+**Capture is set up only once a real call arrives whole.** With the user's approval, since it makes paid model calls, run each captured task once, locally or in staging, with a key made for that environment. Then call `openmerit_captures` (`openmerit captures --task <agent/task>`): each task needs a call listed with its prompt, its answer and its task. Fix what its problems name, and run the task again until none is left. Commit the changes on a branch and follow the repository's own rules for landing them; pushing needs the user's approval. Report which tasks are captured and how, what each one's call looked like, and which call sites could not be captured and why.
