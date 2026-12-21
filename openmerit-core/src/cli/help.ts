@@ -34,6 +34,7 @@ export const HELP = [
     ["eval-draft", "Revise, edit, accept or discard a task's eval draft"],
     ["eval-command", "Measure a task with the repository's eval (self-hosted)"],
     ["retire", "Stop re-running a task"],
+    ["ingest-key", "Make or list a project's key for sending traces (self-hosted)"],
     ["feedback", "Report a problem with OpenMerit's tools to the team (openmerit.ai)"],
   ]),
   section("Server", [

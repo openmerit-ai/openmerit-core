@@ -94,6 +94,12 @@ export interface Config {
   /** Null without POSTHOG_PROJECT_TOKEN, and always self-hosted: no event is sent. */
   posthog: PostHogConfig | null;
   subscriptions: SubscriptionsConfig;
+  /**
+   * Where the trace store keeps an application's production traffic (src/traces): the Postgres at
+   * OPENMERIT_CAPTURE_DATABASE_URL, else self-hosted a PGlite database in `directory`. Null hosted without
+   * a database URL: the OTLP endpoint and ingest keys answer 503 until it is set.
+   */
+  traces: { databaseUrl: string } | { directory: string } | null;
 }
 
 const number = (value: string | undefined, fallback: number) => (value && Number.isFinite(Number(value)) ? Number(value) : fallback);
@@ -131,9 +137,9 @@ export function loadConfig(env: Env = process.env): Config {
   } : null;
   const keyEncryptionKey = env.OPENMERIT_KEY_ENCRYPTION_KEY ? Buffer.from(env.OPENMERIT_KEY_ENCRYPTION_KEY, "base64") : null;
   if (keyEncryptionKey && keyEncryptionKey.length !== 32) throw new Error("OPENMERIT_KEY_ENCRYPTION_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32)");
+  const dataDir = env.OPENMERIT_DATA_DIR || join(env.OPENMERIT_HOME || join(homedir(), ".openmerit"), "server");
   return {
-    mode, port,
-    dataDir: env.OPENMERIT_DATA_DIR || join(env.OPENMERIT_HOME || join(homedir(), ".openmerit"), "server"),
+    mode, port, dataDir,
     host: env.OPENMERIT_HOST || (mode === "self-hosted" ? "127.0.0.1" : undefined),
     publicUrl, appUrl, clerk, stripe, keyEncryptionKey,
     openrouter: { baseUrl: (env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, ""), apiKey: env.OPENROUTER_API_KEY || null },
@@ -167,6 +173,7 @@ export function loadConfig(env: Env = process.env): Config {
     models: { caseWriter: env.OPENMERIT_CASE_WRITER_MODEL || "anthropic/claude-sonnet-5.5", judge: env.OPENMERIT_JUDGE_MODEL || "anthropic/claude-sonnet-5.5", reviewer: env.OPENMERIT_REVIEWER_MODEL || "anthropic/claude-sonnet-5.5" },
     orphanAfterMs: number(env.OPENMERIT_ORPHAN_AFTER_MS, 2 * 60 * 1000),
     idleAfterMs: number(env.OPENMERIT_IDLE_DAYS, 30) * 24 * 60 * 60 * 1000,
+    traces: env.OPENMERIT_CAPTURE_DATABASE_URL ? { databaseUrl: env.OPENMERIT_CAPTURE_DATABASE_URL } : mode === "self-hosted" ? { directory: join(dataDir, "traces") } : null,
     posthog: mode === "hosted" && env.POSTHOG_PROJECT_TOKEN ? { token: env.POSTHOG_PROJECT_TOKEN, host: (env.POSTHOG_HOST || "https://us.i.posthog.com").replace(/\/$/, "") } : null,
   };
 }

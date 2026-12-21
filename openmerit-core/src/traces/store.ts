@@ -39,7 +39,8 @@ export async function pglite(directory?: string): Promise<Database> {
 /** A Postgres server at `url`, such as postgres://user:password@host:5432/database. */
 export async function postgres(url: string): Promise<Database> {
   const { default: pg } = await import("pg");
-  const pool = new pg.Pool({ connectionString: url });
+  // A server that cannot be reached fails a query in 10 s instead of holding it until the operating system gives up.
+  const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 10_000 });
   // The server closing an idle connection, as on a restart, is reported here; the pool drops it and the next query opens another. Unheard, the error would end the process.
   pool.on("error", () => {});
   return {

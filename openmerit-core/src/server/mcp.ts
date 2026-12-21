@@ -10,11 +10,12 @@ import { confidenceLine, explain, nearMissLine, paybackLine, reasonFor, type Fix
 import { agreementLine } from "../eval/loop.ts";
 import type { AppClient } from "./registry.ts";
 import type { Case, TaskBundle } from "../ranking/index.ts";
-import { bundleProblem, DEFAULT_ENVIRONMENT, redactBundle, rerunJob, runTask, startJob, taskIdFor } from "./start.ts";
+import { bundleProblem, DEFAULT_ENVIRONMENT, DEFAULT_PROJECT, redactBundle, rerunJob, runTask, startJob, taskIdFor } from "./start.ts";
 import type { Decision, Project } from "./actors/account.ts";
 import { draftEdit, evalCommandSpec, heldReply, HOSTED_EVAL_COMMAND } from "./api.ts";
 import { estimateLine } from "../job/workflow.ts";
 import { TOOLS } from "./tools.ts";
+import { createIngestKey, ingestKeyNameProblem, ingestKeys, type OpenTraces } from "./ingest.ts";
 import { redact } from "./engine.ts";
 
 export const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -25,7 +26,7 @@ const TOOL_NAMES = new Set(TOOLS.map(tool => tool.name));
 type Json = Record<string, unknown>;
 interface ToolResult { text: string; data: Json; isError?: boolean }
 
-export interface McpDeps { client: AppClient; auth: Auth | null; config: Config }
+export interface McpDeps { client: AppClient; auth: Auth | null; config: Config; traces?: OpenTraces | null }
 
 const rpc = (id: unknown, body: Json) => ({ jsonrpc: "2.0", id: id ?? null, ...body });
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -387,6 +388,24 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     await client.task.get([identity.accountId, row.id]).retire();
     return { text: `Retired ${row.name}: OpenMerit no longer re-runs it. Its runs and reports are kept; openmerit_recommend for the same task brings it back.`, data: { task_id: row.id, state: "retired" } };
   }
+  if (name === "openmerit_ingest_key") {
+    if (!deps.traces) return { text: "This server keeps no traces: its operator sets OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.", data: { status: "unavailable" }, isError: true };
+    const projects = await account.projects(), named = typeof args.project === "string" ? args.project.trim() : "";
+    const project = named ? projects.find(item => item.id === named || item.name.toLowerCase() === named.toLowerCase()) : projects.find(item => item.id === DEFAULT_PROJECT);
+    if (!project) return { text: `No project ${named} in this account. Its projects: ${projects.map(item => item.name).join(", ")}.`, data: {}, isError: true };
+    const traces = await deps.traces(), scope = { accountId: identity.accountId, projectId: project.id }, otlpEndpoint = `${deps.config.publicUrl}/api/otlp/v1/traces`;
+    if (args.name === undefined) {
+      const keys = await ingestKeys(traces, scope);
+      return { text: keys.length ? `${project.name} has ${keys.length} ingest key${keys.length === 1 ? "" : "s"}:\n${keys.map(item => `- ${item.name} [${item.id}], ending ${item.last4}, made ${item.createdAt.slice(0, 10)}`).join("\n")}` : `${project.name} has no ingest keys. Call openmerit_ingest_key with a name to make one.`, data: { keys, otlpEndpoint } };
+    }
+    const problem = ingestKeyNameProblem(args.name);
+    if (problem) return { text: problem, data: {}, isError: true };
+    const made = await createIngestKey(traces, scope, String(args.name), identity.userId);
+    return {
+      text: `Made the ingest key ${made.name} [${made.id}] for ${project.name}: ${made.key}\nIt is shown only here. Put it where the application keeps its secrets, never in code, and set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${otlpEndpoint} and OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <key>" for its OpenTelemetry exporter.`,
+      data: { key: made.key, id: made.id, name: made.name, otlpEndpoint },
+    };
+  }
   if (name === "openmerit_feedback") {
     // The one event that carries text the agent wrote, for the team to read: redacted, capped, and only where PostHog is configured (hosted).
     if (!deps.config.posthog) return { text: "This server does not collect feedback.", data: { status: "not_sent" }, isError: true };
@@ -471,7 +490,7 @@ export async function handleMcp(request: Request, deps: McpDeps): Promise<Respon
       } }));
     } else if (method === "ping") replies.push(rpc(id, { result: {} }));
     // openmerit_feedback is listed only where feedback goes somewhere: PostHog, which only the hosted server has.
-    else if (method === "tools/list") replies.push(rpc(id, { result: { tools: deps.config.posthog ? TOOLS : TOOLS.filter(tool => tool.name !== "openmerit_feedback") } }));
+    else if (method === "tools/list") replies.push(rpc(id, { result: { tools: TOOLS.filter(tool => (tool.name !== "openmerit_feedback" || deps.config.posthog) && (tool.name !== "openmerit_ingest_key" || deps.traces)) } }));
     else if (method === "tools/call") {
       let result: ToolResult;
       if (!identity) result = { text: auth.ok ? "" : auth.error || NO_ORGANIZATION, data: { status: "no_account" }, isError: true };
