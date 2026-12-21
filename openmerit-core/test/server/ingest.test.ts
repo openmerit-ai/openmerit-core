@@ -63,6 +63,70 @@ test("a self-hosted server stores OTLP exports in the project of the ingest key 
     assert.equal(partial.partialSuccess.rejectedSpans, "1");
     assert.match(partial.partialSuccess.errorMessage, /^[0-9a-f]{16}: It started before /);
 
+    // `openmerit captures` reads them back: newest first, with what each arrived without.
+    type Row = { id: string; traceId: string; task: string | null; model: string | null; prompt: string; answer: string; missing: string[]; feedback: { id: string; name: string; value?: unknown }[] };
+    const read = async (args: Record<string, unknown> = {}) => (await local.tool("openmerit_captures", args)).data as { calls: Row[]; problems: string[] };
+    const triage = await read({ task: "support/triage" });
+    assert.deepEqual(triage.calls.map(row => [row.task, row.model, row.prompt, row.answer, row.missing]), Array(2).fill(["support/triage", "gpt-5", "Where is order 42?", "", ["answer"]]));
+    assert.equal(triage.problems.length, 1);
+    assert.match(triage.problems[0]!, /^2 of 2 calls arrived without an answer\. Most instrumentations record prompts and answers only when asked/);
+    const [newest, first] = triage.calls as [Row, Row];
+    const full = await local.tool("openmerit_captures", { call_id: first.id });
+    assert.equal((full.data.call as { attributes: Record<string, unknown> }).attributes["gen_ai.request.model"], "gpt-5");
+    assert.equal((await local.tool("openmerit_captures", { from: "yesterday" })).isError, true);
+
+    // Feedback on a call, and on a whole run by its trace ID, with the same ingest key.
+    const feedback = (key: string | null, payload: unknown, headers: Record<string, string> = { "content-type": "application/json" }) =>
+      fetch(`${app.url}/api/feedback`, { method: "POST", headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...headers }, body: typeof payload === "string" ? payload : JSON.stringify(payload) });
+    const sent = await feedback(key, [
+      { id: "thumbs-1", callId: first.id, kind: "explicit", name: "thumbs", value: false, comment: "Wrong order" },
+      { traceId: newest.traceId, kind: "implicit", name: "edited", editedText: "Order 42 shipped Monday." },
+      { callId: first.id, traceId: newest.traceId, kind: "explicit", name: "thumbs" }, { callId: first.id, kind: "review", name: "verdict" }, { callId: first.id, kind: "explicit" },
+    ]);
+    assert.deepEqual([sent.status, await sent.json()], [200, { stored: 2, rejected: [
+      { index: 2, id: "", reason: "It names both a call and a run: send callId or traceId, not both." },
+      { index: 3, id: "", reason: "Its kind is not explicit (a rating, thumbs or comment from a user) or implicit (an edit, regeneration, retry or acceptance)." },
+      { index: 4, id: "", reason: "It has no name, such as \"thumbs\", \"rating\", \"edited\" or \"accepted\"." },
+    ] }]);
+    assert.equal((await feedback(key, { id: "thumbs-1", callId: first.id, kind: "explicit", name: "thumbs", value: true })).status, 200, "sent again by its id, it replaces the first");
+    const withFeedback = await read({ task: "support/triage" });
+    assert.notEqual(newest.traceId, first.traceId);
+    assert.deepEqual(withFeedback.calls.map(row => row.feedback.map(item => [item.name, item.value])), [[["edited", undefined]], [["thumbs", true]]], "each call shows its own and its run's");
+    assert.match((await local.tool("openmerit_captures", { task: "support/triage" })).text, /Feedback: edited \(on the run\)\n[^]*Feedback: thumbs true\n/);
+    assert.deepEqual(((await local.tool("openmerit_captures", { call_id: newest.id })).data.feedback as { name: string }[]).map(item => item.name), ["edited"]);
+    assert.equal((await feedback(LOCAL_TOKEN, { callId: first.id, kind: "explicit", name: "thumbs" })).status, 401, "the server's own token is not an ingest key");
+    assert.equal((await feedback(key, { callId: first.id, kind: "explicit", name: "thumbs" }, { "content-type": "text/plain" })).status, 415);
+    assert.equal((await feedback(key, "{not json")).status, 400);
+    assert.equal((await feedback(key, [{ kind: "explicit", name: "thumbs" }])).status, 400, "nothing stored: every item was refused");
+    const odd = await feedback(key, [
+      { id: "extra", callId: first.id, kind: "explicit", name: "thumbs", notes: "sk-not-a-field" }, { callId: first.id, kind: "explicit", name: "thumbs", comment: { length: 100 } },
+      { callId: first.id, kind: "explicit", name: "thumbs", time: "9999-01-01T00:00:00Z" },
+    ]);
+    assert.deepEqual((await odd.json() as { rejected: { index: number; reason: string }[] }).rejected.map(item => [item.index, item.reason]),
+      [[1, "Its callId, traceId, comment, editedText and by are text where given."], [2, "Its time is in the future."]]);
+    const extra = ((await local.tool("openmerit_captures", { call_id: first.id })).data.feedback as Record<string, unknown>[]).find(item => item.id === "extra");
+    assert.equal(extra && "notes" in extra, false, "fields feedback does not have are not kept");
+    // The key is checked before the body is read, and a body sent without its length is still capped.
+    const stream = (bytes: number) => new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(bytes).fill(32)); controller.close(); } });
+    const chunked = (bearerKey: string) => fetch(`${app.url}/api/feedback`, { method: "POST", headers: { authorization: `Bearer ${bearerKey}`, "content-type": "application/json" }, body: stream(2 * 1024 * 1024), duplex: "half" } as RequestInit);
+    assert.deepEqual([(await chunked(key)).status, (await chunked("omi_wrong")).status], [413, 401]);
+
+    // A call from an exporter that records no content and no task: setup is not done, and the listing says what to change.
+    const bare = (await local.api<{ id: string }>("/api/projects", { method: "POST", body: JSON.stringify({ name: "Bare" }) })).body;
+    const bareKey = (await local.api<{ key: string }>("/api/ingest-keys", { method: "POST", headers: { "x-openmerit-project": bare.id }, body: JSON.stringify({ name: "bare" }) })).body.key;
+    const exporter = new InMemorySpanExporter(), provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+    // And one from 100 days ago, whose content is past retention: that is not a setup problem.
+    const bareAttributes = { "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-5" };
+    const longAgo = new Date(Date.now() - 100 * 86_400_000);
+    provider.getTracer("app").startSpan("chat gpt-5", { startTime: longAgo, attributes: { ...bareAttributes, "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: "Hi" }] }]) } }).end(longAgo);
+    provider.getTracer("app").startSpan("chat gpt-5", { attributes: bareAttributes }).end();
+    await provider.forceFlush();
+    assert.equal((await otlp(app, bareKey, ProtobufTraceSerializer.serializeRequest(exporter.getFinishedSpans())!, PROTOBUF)).status, 200);
+    const unset = await local.tool("openmerit_captures", { project: "Bare" });
+    assert.deepEqual((unset.data.calls as Row[]).map(row => row.missing), [["prompt", "answer", "task"], ["task"]]);
+    assert.match(unset.text, /1 of 2 calls arrived without a prompt\. .*OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true/);
+    assert.match(unset.text, /2 of 2 calls arrived without a task\. Set the attribute openmerit\.task/);
+
     // Requests the endpoint refuses, with statuses OTLP clients do not retry.
     const body = ProtobufTraceSerializer.serializeRequest(await calls("Hello"))!;
     assert.equal((await otlp(app, null, body, PROTOBUF)).status, 401);

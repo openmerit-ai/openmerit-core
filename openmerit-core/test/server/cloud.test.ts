@@ -27,6 +27,9 @@ describe("the cloud app", () => {
     assert.equal((await admin.api("/api/ingest-keys", { method: "POST", body: JSON.stringify({ name: "app" }) })).status, 503);
     const tool = await admin.tool("openmerit_ingest_key", { name: "app" });
     assert.deepEqual([tool.isError, tool.data.status], [true, "unavailable"]);
+    const captured = await admin.tool("openmerit_captures", {});
+    assert.deepEqual([captured.isError, captured.data.status], [true, "unavailable"]);
+    assert.equal((await admin.fetch("/api/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 503);
   });
 
   test("serves protected-resource metadata naming Clerk, and answers MCP only with a token that names an organization", async () => {

@@ -15,6 +15,7 @@ import type { Decision, Project } from "./actors/account.ts";
 import { draftEdit, evalCommandSpec, heldReply, HOSTED_EVAL_COMMAND } from "./api.ts";
 import { estimateLine } from "../job/workflow.ts";
 import { TOOLS } from "./tools.ts";
+import { captures } from "./captures.ts";
 import { createIngestKey, ingestKeyNameProblem, ingestKeys, type OpenTraces } from "./ingest.ts";
 import { redact } from "./engine.ts";
 
@@ -388,12 +389,13 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     await client.task.get([identity.accountId, row.id]).retire();
     return { text: `Retired ${row.name}: OpenMerit no longer re-runs it. Its runs and reports are kept; openmerit_recommend for the same task brings it back.`, data: { task_id: row.id, state: "retired" } };
   }
-  if (name === "openmerit_ingest_key") {
+  if (name === "openmerit_ingest_key" || name === "openmerit_captures") {
     if (!deps.traces) return { text: "This server keeps no traces: its operator sets OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.", data: { status: "unavailable" }, isError: true };
     const projects = await account.projects(), named = typeof args.project === "string" ? args.project.trim() : "";
     const project = named ? projects.find(item => item.id === named || item.name.toLowerCase() === named.toLowerCase()) : projects.find(item => item.id === DEFAULT_PROJECT);
     if (!project) return { text: `No project ${named} in this account. Its projects: ${projects.map(item => item.name).join(", ")}.`, data: {}, isError: true };
     const traces = await deps.traces(), scope = { accountId: identity.accountId, projectId: project.id }, otlpEndpoint = `${deps.config.publicUrl}/api/otlp/v1/traces`;
+    if (name === "openmerit_captures") return captures(traces.store, scope, project.name, args);
     if (args.name === undefined) {
       const keys = await ingestKeys(traces, scope);
       return { text: keys.length ? `${project.name} has ${keys.length} ingest key${keys.length === 1 ? "" : "s"}:\n${keys.map(item => `- ${item.name} [${item.id}], ending ${item.last4}, made ${item.createdAt.slice(0, 10)}`).join("\n")}` : `${project.name} has no ingest keys. Call openmerit_ingest_key with a name to make one.`, data: { keys, otlpEndpoint } };
@@ -490,7 +492,7 @@ export async function handleMcp(request: Request, deps: McpDeps): Promise<Respon
       } }));
     } else if (method === "ping") replies.push(rpc(id, { result: {} }));
     // openmerit_feedback is listed only where feedback goes somewhere: PostHog, which only the hosted server has.
-    else if (method === "tools/list") replies.push(rpc(id, { result: { tools: TOOLS.filter(tool => (tool.name !== "openmerit_feedback" || deps.config.posthog) && (tool.name !== "openmerit_ingest_key" || deps.traces)) } }));
+    else if (method === "tools/list") replies.push(rpc(id, { result: { tools: TOOLS.filter(tool => (tool.name !== "openmerit_feedback" || deps.config.posthog) && ((tool.name !== "openmerit_ingest_key" && tool.name !== "openmerit_captures") || deps.traces)) } }));
     else if (method === "tools/call") {
       let result: ToolResult;
       if (!identity) result = { text: auth.ok ? "" : auth.error || NO_ORGANIZATION, data: { status: "no_account" }, isError: true };

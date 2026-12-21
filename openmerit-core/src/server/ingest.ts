@@ -3,13 +3,15 @@
 // one account and project, and only its SHA-256 is stored, beside the traces, in the trace store's
 // database (config.traces). The store opens on first use, so a server that never takes traces never
 // starts PGlite.
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { bearer } from "./auth.ts";
 import type { Config } from "./config.ts";
 import { ingestKeyHash, newIngestKey } from "./keys.ts";
 import { otlpResponse, readOtlp, storedSpans } from "../traces/otlp.ts";
-import { pglite, postgres, traceStore, type Database, type Scope, type TraceStore } from "../traces/store.ts";
+import { pglite, postgres, traceStore, type Database, type Rejected, type Scope, type TraceStore } from "../traces/store.ts";
+import type { Feedback } from "../traces/types.ts";
 
 export interface Traces { store: TraceStore; database: Database }
 /** Opens the trace store once and returns it on every later call; a failed open is tried again on the next. */
@@ -92,6 +94,21 @@ export async function revokeIngestKeys(traces: Traces, scope: { accountId: strin
   else await traces.database.query("DELETE FROM openmerit.ingest_keys WHERE account_id = $1", [scope.accountId]);
 }
 
+// A database that fails now, such as during a restart, answers 503, which clients retry; any other 5xx they drop.
+const unavailable = (error: unknown) => { console.error("The trace store failed:", error); return text(503, "The trace store is not available. Try again."); };
+
+/** The open store and the project `key` sends to, or the response that refuses the request. */
+async function keyProject(traces: OpenTraces, key: string): Promise<{ open: Traces; scope: Scope } | Response> {
+  let open: Traces;
+  try { open = await traces(); }
+  catch (error) { console.error("Opening the trace store failed:", error); return text(503, "The trace store is not available. Try again."); }
+  let owner: { account_id: string; project_id: string } | undefined;
+  try { [owner] = await open.database.query<{ account_id: string; project_id: string }>("SELECT account_id, project_id FROM openmerit.ingest_keys WHERE hash = $1", [ingestKeyHash(key)]); }
+  catch (error) { return unavailable(error); }
+  if (!owner) return text(401, "This is not an ingest key of any project, or it was revoked.");
+  return { open, scope: { accountId: owner.account_id, projectId: owner.project_id } };
+}
+
 const text = (status: number, error: string, headers: Record<string, string> = {}) => new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json", ...headers } });
 const PROTOBUF = new Set(["application/x-protobuf", "application/protobuf"]);
 
@@ -112,15 +129,9 @@ export async function handleOtlp(request: Request, traces: OpenTraces | null): P
   const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
   if (encoding !== "identity" && encoding !== "gzip") return text(415, "OTLP trace exports are sent plain or gzipped.");
 
-  let open: Traces;
-  try { open = await traces(); }
-  catch (error) { console.error("Opening the trace store failed:", error); return text(503, "The trace store is not available. Try again."); }
-  // A database that fails now, such as during a restart, answers 503, which clients retry; any other 5xx they drop.
-  const unavailable = (error: unknown) => { console.error("The trace store failed:", error); return text(503, "The trace store is not available. Try again."); };
-  let owner: { account_id: string; project_id: string } | undefined;
-  try { [owner] = await open.database.query<{ account_id: string; project_id: string }>("SELECT account_id, project_id FROM openmerit.ingest_keys WHERE hash = $1", [ingestKeyHash(key)]); }
-  catch (error) { return unavailable(error); }
-  if (!owner) return text(401, "This is not an ingest key of any project, or it was revoked.");
+  const found = await keyProject(traces, key);
+  if (found instanceof Response) return found;
+  const { open, scope } = found;
 
   const tooLarge = () => text(413, `An OTLP request may hold at most ${MAX_OTLP_BYTES / 1024 / 1024} MB of spans; send smaller batches, such as with OTEL_BSP_MAX_EXPORT_BATCH_SIZE.`);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_OTLP_BYTES) return tooLarge();
@@ -138,9 +149,88 @@ export async function handleOtlp(request: Request, traces: OpenTraces | null): P
   catch (error) { return text(400, `The body is not an OTLP trace export: ${error instanceof Error ? error.message : String(error)}`); }
 
   let rejected;
-  try { ({ rejected } = await open.store.write({ accountId: owner.account_id, projectId: owner.project_id }, spans)); }
+  try { ({ rejected } = await open.store.write(scope, spans)); }
   catch (error) { return unavailable(error); }
   const shown = rejected.slice(0, 10).map(item => `${item.id}: ${item.reason}`).join(" ");
   const answer = otlpResponse(PROTOBUF.has(type), rejected.length, rejected.length > 10 ? `${shown} And ${rejected.length - 10} more.` : shown);
   return new Response(Buffer.from(answer.body), { status: 200, headers: { "content-type": answer.contentType } });
+}
+
+/** The request's body as text, or null once it passes `limit` bytes, whether or not it said its length. */
+async function bounded(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body.getReader();
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.byteLength;
+    if (size > limit) { await reader.cancel().catch(() => {}); return null; }
+    parts.push(read.value);
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
+/** The most feedback one request carries. */
+export const MAX_FEEDBACK = 1000;
+const MAX_FEEDBACK_BYTES = 1024 * 1024;
+/** What an application reports; "review" is a person's verdict in OpenMerit, not the application's. */
+const APP_KINDS = new Set(["explicit", "implicit"]);
+
+/**
+ * Feedback on the project's calls or runs, from the application, with the ingest key it sends its
+ * traces with: one feedback object, or a list of up to MAX_FEEDBACK, as JSON. Each names the call
+ * (`callId`, a span ID) or the run (`traceId`) it is about, which need not have arrived yet. `id` makes
+ * a resend replace the first instead of adding to it, and defaults to a new one; `time` defaults to now.
+ * Feedback the store refuses is listed with the reason, and the rest is stored.
+ */
+export async function handleFeedback(request: Request, traces: OpenTraces | null): Promise<Response> {
+  if (request.method !== "POST") return text(405, "Send feedback with POST.", { allow: "POST" });
+  if (!traces) return text(503, "This server keeps no traces: set OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.");
+  const key = bearer(request);
+  if (!key) return text(401, "Send the project's ingest key as `Authorization: Bearer <key>`: the key its traces are sent with.");
+  if ((request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase() !== "application/json") return text(415, "Feedback is application/json.");
+  const tooLarge = () => text(413, `A feedback request may hold at most ${MAX_FEEDBACK_BYTES / 1024 / 1024} MB.`);
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_FEEDBACK_BYTES) return tooLarge();
+  // The key is checked before the body is read, so only a project's application can make the server read one.
+  const found = await keyProject(traces, key);
+  if (found instanceof Response) return found;
+  const raw = await bounded(request, MAX_FEEDBACK_BYTES);
+  if (raw === null) return tooLarge();
+  let sent: unknown;
+  try { sent = JSON.parse(raw); } catch { return text(400, "The body is not JSON."); }
+  const list = Array.isArray(sent) ? sent : [sent];
+  if (list.length > MAX_FEEDBACK) return text(413, `Send at most ${MAX_FEEDBACK} feedback items in one request.`);
+
+  // Each refusal names the item by its place in the request and the id it was sent with, if any.
+  const rejected: (Rejected & { index: number })[] = [], items: Feedback[] = [], sentAs = new Map<string, { index: number; id: string }>(), now = Date.now();
+  for (const [index, item] of list.entries()) {
+    const given = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : null;
+    const id = typeof given?.id === "string" ? given.id : "";
+    const textual = (field: string) => given?.[field] === undefined || typeof given[field] === "string";
+    const at = typeof given?.time === "string" ? Date.parse(given.time) : now;
+    const reason = !given ? "It is not a feedback object." : given.id !== undefined && (typeof given.id !== "string" || !given.id) ? "Its id is not a non-empty string."
+      : !APP_KINDS.has(given.kind as string) ? "Its kind is not explicit (a rating, thumbs or comment from a user) or implicit (an edit, regeneration, retry or acceptance)."
+      : typeof given.name !== "string" || !given.name.trim() ? "It has no name, such as \"thumbs\", \"rating\", \"edited\" or \"accepted\"."
+      : given.value !== undefined && !["boolean", "number", "string"].includes(typeof given.value) ? "Its value is not true, false, a number or text."
+      : !textual("callId") || !textual("traceId") || !textual("comment") || !textual("editedText") || !textual("by") ? "Its callId, traceId, comment, editedText and by are text where given."
+      : given.time !== undefined && typeof given.time !== "string" ? "Its time is not an ISO 8601 time with a time zone."
+      // Retention counts from a feedback's time, so one from the future would outlive its content.
+      : at > now + 5 * 60_000 ? "Its time is in the future." : null;
+    if (reason) { rejected.push({ index, id, reason }); continue; }
+    const stored = id || `fb_${randomUUID()}`;
+    sentAs.set(stored, { index, id });
+    // Only the fields feedback has are kept, so nothing the application adds escapes redaction or retention.
+    const kept: Record<string, unknown> = { id: stored, kind: given!.kind, name: given!.name, time: given!.time ?? new Date(now).toISOString() };
+    for (const field of ["callId", "traceId", "value", "comment", "editedText", "by"]) if (given![field] !== undefined) kept[field] = given![field];
+    items.push(kept as unknown as Feedback);
+  }
+  let stored: number;
+  try {
+    const result = await found.open.store.addFeedback(found.scope, items);
+    stored = result.stored;
+    for (const item of result.rejected) rejected.push({ ...(sentAs.get(item.id) ?? { index: -1, id: item.id }), reason: item.reason });
+    rejected.sort((a, b) => a.index - b.index);
+  }
+  catch (error) { return unavailable(error); }
+  return new Response(JSON.stringify({ stored, rejected }), { status: rejected.length && !stored ? 400 : 200, headers: { "content-type": "application/json" } });
 }

@@ -35,6 +35,7 @@ export const HELP = [
     ["eval-command", "Measure a task with the repository's eval (self-hosted)"],
     ["retire", "Stop re-running a task"],
     ["ingest-key", "Make or list a project's key for sending traces (self-hosted)"],
+    ["captures", "Read back the calls your application sent as traces (self-hosted)"],
     ["feedback", "Report a problem with OpenMerit's tools to the team (openmerit.ai)"],
   ]),
   section("Server", [
