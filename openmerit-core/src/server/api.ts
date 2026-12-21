@@ -19,6 +19,7 @@ import { OPENROUTER } from "../job/pool.ts";
 import type { Answers } from "./actors/job.ts";
 import type { Case, TaskBundle } from "../ranking/index.ts";
 import { isSubscriptionProvider } from "./subscriptions.ts";
+import { createIngestKey, ingestKeyNameProblem, ingestKeys, revokeIngestKey, revokeIngestKeys } from "./ingest.ts";
 import type { EndpointKind } from "../ranking/index.ts";
 
 type Json = Record<string, unknown>;
@@ -238,6 +239,7 @@ export function apiRoutes(deps: AppDeps) {
     if ((match = /^\/api\/projects\/([\w-]+)$/.exec(path)) && method === "DELETE") {
       const denied = admin(); if (denied) return denied;
       const deleted = await account.deleteProject(match[1]!);
+      if (deleted.ok && deps.traces) await revokeIngestKeys(await deps.traces(), { accountId: who.accountId, projectId: match[1]! });
       return deleted.ok ? json(200, { deleted: true }) : error(deleted.status, deleted.error);
     }
 
@@ -251,6 +253,24 @@ export function apiRoutes(deps: AppDeps) {
       const view = await account.requestConfirmation({ projectId, method, path, body: input ? JSON.stringify(input) : "", checks, title, items, requestedBy: who.userId, requestedVia: null });
       return json(202, heldReply(config, view));
     };
+
+    // The project's ingest keys, which its applications' OpenTelemetry exporters send traces with. A new key is shown once.
+    if (path === "/api/ingest-keys" || /^\/api\/ingest-keys\/[\w-]+$/.test(path)) {
+      if (!deps.traces) return error(503, "This server keeps no traces: set OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.");
+      const traces = await deps.traces(), scope = { accountId: who.accountId, projectId };
+      if (path === "/api/ingest-keys" && method === "GET") return json(200, await ingestKeys(traces, scope));
+      // Any member makes a key, as with the MCP tool: it only adds traces to its project. Revoking one is an admin's.
+      if (path === "/api/ingest-keys" && method === "POST") {
+        const name = (await body(request))?.name, problem = ingestKeyNameProblem(name);
+        if (problem) return error(400, problem);
+        return json(201, await createIngestKey(traces, scope, String(name), who.userId));
+      }
+      if ((match = /^\/api\/ingest-keys\/([\w-]+)$/.exec(path)) && method === "DELETE") {
+        const denied = admin(); if (denied) return denied;
+        return await revokeIngestKey(traces, scope, match[1]!) ? json(200, { revoked: true }) : error(404, "No such ingest key in this project.");
+      }
+      return null;
+    }
 
     if (path === "/api/me" && method === "GET") {
       const info = await account.info();
@@ -569,6 +589,8 @@ export function apiRoutes(deps: AppDeps) {
     if (path === "/api/account" && method === "DELETE") {
       const denied = admin() ?? recent(who); if (denied) return denied;
       const held = await hold("Delete everything in this account", ["Every task, eval, run, guardrail, endpoint and key. This cannot be undone"], null, "reverify"); if (held) return held;
+      // First, so a trace database that is down stops the delete before anything is gone.
+      if (deps.traces) await revokeIngestKeys(await deps.traces(), { accountId: who.accountId });
       const [tasks, jobs] = await Promise.all([account.tasks(), account.jobs({ limit: 100_000 })]);
       await client.catalogue.getOrCreate(["global"]).unsubscribe({ accountId: who.accountId });
       for (const job of jobs) await client.job.get([job.id]).destroy().catch(() => null);

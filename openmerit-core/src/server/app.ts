@@ -10,11 +10,13 @@ import { apiRoutes, cors } from "./api.ts";
 import { LocalAuth, SESSION_COOKIE, type Auth } from "./auth.ts";
 import { planUpdate, type Billing } from "./billing.ts";
 import type { Config } from "./config.ts";
+import { handleOtlp, tracesFrom, type OpenTraces } from "./ingest.ts";
 import { handleMcp } from "./mcp.ts";
 import { createRegistry, type AppClient, type Registry } from "./registry.ts";
 import { bundledCatalogue, setServices, type Services } from "./services.ts";
 
-export interface AppDeps { client: AppClient; auth: Auth | null; billing: Billing | null; config: Config }
+/** `traces`: the trace store; the one `config.traces` names when absent, and none when null. */
+export interface AppDeps { client: AppClient; auth: Auth | null; billing: Billing | null; config: Config; traces?: OpenTraces | null }
 export type Handler = (request: Request) => Promise<Response>;
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -95,7 +97,8 @@ async function localSession(request: Request, url: URL, auth: LocalAuth): Promis
   return null;
 }
 
-export function createHandler(deps: AppDeps): Handler {
+export function createHandler(given: AppDeps): Handler {
+  const deps = { ...given, traces: given.traces === undefined ? tracesFrom(given.config) : given.traces };
   const api = apiRoutes(deps);
   const local = deps.config.mode !== "hosted" && deps.auth instanceof LocalAuth ? deps.auth : null;
   return async request => {
@@ -113,6 +116,7 @@ export function createHandler(deps: AppDeps): Handler {
       }
       if (path === "/mcp") return await handleMcp(request, deps);
       if (path === "/api/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, deps);
+      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, deps.traces);
       const answered = await api(request, url);
       if (answered) return answered;
       // Self-hosted, every other GET is the web app.

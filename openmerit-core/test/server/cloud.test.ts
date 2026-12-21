@@ -19,6 +19,16 @@ describe("the cloud app", () => {
   before(async () => { models = await fakeModels(); app = await startApp({ models, env: CLERK }); });
   after(async () => { await stop(app); await models.close(); });
 
+  test("without a trace database, the OTLP endpoint and ingest keys say the server keeps no traces", async () => {
+    const admin = caller(app, "test:user_a:org_a:admin");
+    const export_ = await admin.fetch("/api/otlp/v1/traces", { method: "POST", headers: { "content-type": "application/x-protobuf" }, body: new Uint8Array() });
+    assert.equal(export_.status, 503);
+    assert.match((await export_.json() as { error: string }).error, /OPENMERIT_CAPTURE_DATABASE_URL/);
+    assert.equal((await admin.api("/api/ingest-keys", { method: "POST", body: JSON.stringify({ name: "app" }) })).status, 503);
+    const tool = await admin.tool("openmerit_ingest_key", { name: "app" });
+    assert.deepEqual([tool.isError, tool.data.status], [true, "unavailable"]);
+  });
+
   test("serves protected-resource metadata naming Clerk, and answers MCP only with a token that names an organization", async () => {
     for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
       const metadata = await (await fetch(`${app.url}${path}`)).json() as Data;
@@ -34,7 +44,7 @@ describe("the cloud app", () => {
     const init = await signedIn.rpc("initialize", { protocolVersion: "2025-06-18" });
     assert.equal(init.body.result?.protocolVersion, "2025-06-18");
     const tools = await signedIn.rpc("tools/list");
-    assert.deepEqual(tools.body.result?.tools?.map(tool => tool.name), ["openmerit_recommend", "openmerit_result", "openmerit_answer", "openmerit_confirmation", "openmerit_eval_command", "openmerit_tasks", "openmerit_eval", "openmerit_eval_draft", "openmerit_report", "openmerit_retire"], "without PostHog, openmerit_feedback is not listed");
+    assert.deepEqual(tools.body.result?.tools?.map(tool => tool.name), ["openmerit_recommend", "openmerit_result", "openmerit_answer", "openmerit_confirmation", "openmerit_eval_command", "openmerit_tasks", "openmerit_eval", "openmerit_eval_draft", "openmerit_report", "openmerit_retire"], "without PostHog, openmerit_feedback is not listed, and without a trace database, openmerit_ingest_key");
     const unsent = await signedIn.tool("openmerit_feedback", { message: "openmerit_result never said when to check again" });
     assert.deepEqual([unsent.isError, unsent.data.status], [true, "not_sent"], "and a call anyway, as the CLI makes, sends nothing");
 

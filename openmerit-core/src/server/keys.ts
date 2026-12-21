@@ -1,7 +1,7 @@
 // Customer endpoint keys: AES-256-GCM with the app's key, so actor storage holds only ciphertext.
 // The account ID is the additional authenticated data, so a ciphertext copied into another
-// account does not decrypt there.
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+// account does not decrypt there. And project ingest keys, of which only a hash is kept.
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 
 const VERSION = "v1";
@@ -42,3 +42,15 @@ export function endpointUrlProblem(value: string, allowPrivate = false): string 
   if (isIP(host) === 6 && (host === "::1" || /^(fc|fd|fe80)/.test(host) || host.startsWith("::ffff:"))) return "baseUrl must be a public address";
   return null;
 }
+
+/**
+ * A new project ingest key, which an application's OpenTelemetry exporter sends to /api/otlp/v1/traces,
+ * and its SHA-256: only the hash is stored, so a copy of the trace database lets nobody send as a project.
+ * 32 random bytes need no slow hash; nothing short of the key itself finds one.
+ */
+export function newIngestKey(): { key: string; hash: string } {
+  const key = `omi_${randomBytes(32).toString("base64url")}`;
+  return { key, hash: ingestKeyHash(key) };
+}
+
+export const ingestKeyHash = (key: string): string => createHash("sha256").update(key).digest("hex");

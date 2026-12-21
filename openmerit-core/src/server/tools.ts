@@ -227,6 +227,19 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "openmerit_ingest_key", title: "OpenMerit: make an ingest key for traces",
+    description: "Makes a key that the user's application sends its production model calls to OpenMerit with, as OpenTelemetry traces, or, without name, lists the project's keys. Make one only when the user asked to send traces to OpenMerit. The key is shown only in this result: put it where the application keeps its secrets, such as its .env file, never in code or a commit, and do not repeat it in chat. The application's OpenTelemetry exporter then sends with OTEL_EXPORTER_OTLP_TRACES_ENDPOINT set to otlpEndpoint and OTEL_EXPORTER_OTLP_HEADERS to \"Authorization=Bearer <key>\". To revoke a key, an organization admin sends DELETE /api/ingest-keys/<id> to the server; there is no page for it yet.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      name: { type: "string", description: "What the key is for, such as the app and environment that send with it: \"support-bot production\". Without it, the project's keys are listed and none is made" },
+      project: { type: "string", description: "The OpenMerit project the traces go in, by name or ID. Default: the default project" },
+    } },
+    outputSchema: { type: "object", properties: {
+      key: { type: "string", description: "The new key, shown only here" }, id: string, name: string, otlpEndpoint: string,
+      keys: { type: "array", description: "The project's keys, without the keys themselves", items: { type: "object", properties: { id: string, name: string, last4: string, createdBy: string, createdAt: string } } },
+    } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "openmerit_feedback", title: "OpenMerit: report a problem with these tools",
     description: "Tells the OpenMerit team about a problem with these tools: a result that was wrong, confusing or missing what you needed, an error you could not act on, an instruction you could not follow, or a step that needed a workaround. Call it when that happens, once per problem, then carry on with the user's task. Say what you called, what you expected and what happened instead. The team reads every message, with the organization and coding agent it came from. Never include API keys, secrets, personal data or the user's code; quote only the part of a result that shows the problem. It is not for the user's questions about their results, and it changes nothing in their account.",
     inputSchema: { type: "object", required: ["message"], additionalProperties: false, properties: {
