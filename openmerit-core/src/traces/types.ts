@@ -143,6 +143,9 @@ export interface ToolExecutionAttributes {
 /** One execution of a tool by the application. */
 export type StoredToolExecution = Span<ToolExecutionAttributes>;
 
+/** What the store keeps: a model call or a tool execution. */
+export type StoredSpan = StoredCall | StoredToolExecution;
+
 /**
  * One signal about a call's answer, stored apart from the call because it arrives later and often
  * from another service. `explicit` is what the application's user said, `implicit` what they did
