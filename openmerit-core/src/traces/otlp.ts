@@ -1,7 +1,9 @@
 // OTLP/HTTP trace requests, as an application's OpenTelemetry exporter sends them, read into stored
 // spans. Both encodings the protocol allows are read: protobuf, the default of most SDKs, and JSON.
 // Spans that are not GenAI model calls or tool executions, such as HTTP or database spans, are
-// left out. The OTLP route (server) authenticates the request and passes what this returns to the store.
+// left out; spans from instrumentations that predate the GenAI conventions are converted first
+// (dialects.ts). The OTLP route (server) authenticates the request and passes what this returns to the store.
+import { convertDialect, parsed } from "./dialects.ts";
 import { GENAI_CONVENTIONS, type CallAttributes, type StoredCall, type StoredSpan, type StoredToolExecution, type ToolExecutionAttributes } from "./types.ts";
 
 /** An attribute value: OTLP's AnyValue, in its JSON encoding. */
@@ -68,6 +70,9 @@ function storedSpan(span: OtlpSpan): StoredSpan | null {
     const value = anyValue(item.value, 0);
     set(attributes, item.key, JSON_TEXT.has(item.key) || item.key === RAW_REQUEST || item.key === RAW_RESPONSE ? fromJsonText(value) : value);
   }
+  // Older instrumentations' attributes, converted to the conventions' (dialects.ts). A span the conversion
+  // cannot read is left out, like any other span that is not a call, rather than failing the whole export.
+  try { convertDialect(typeof span.name === "string" ? span.name : "", attributes); } catch { return null; }
   const has = (key: string) => Object.hasOwn(attributes, key);
   const operation = attributes["gen_ai.operation.name"];
   if (!has("gen_ai.operation.name") || typeof operation !== "string" || !(CALLS.has(operation) || operation === "execute_tool")) return null;
@@ -135,7 +140,7 @@ function anyValue(value: OtlpValue | undefined, depth: number): unknown {
 /** A JSON text attribute, parsed when it holds an object or array; any other text, such as a tool's plain-text result, stays text. */
 function fromJsonText(value: unknown): unknown {
   if (typeof value !== "string" || !/^\s*[[{]/.test(value)) return value;
-  try { return JSON.parse(value); } catch { return value; }
+  return parsed(value);
 }
 
 /**
