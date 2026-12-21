@@ -230,9 +230,11 @@ function prepare(sent: unknown, window: { today: string; content: string; metada
   if (day < window.metadata) return `It started before ${window.metadata}, the oldest day the store keeps.`;
   if (!plain(attributes)) return "It has no attributes.";
 
-  const kept: Record<string, unknown> = {}, said: Record<string, unknown> = {}, own: Record<string, unknown> = {}, fields: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(attributes)) if (value !== undefined) (isMetadata(key, value) ? kept : said)[key] = value;
-  for (const [key, value] of Object.entries(span)) if (value !== undefined && key !== "attributes" && key !== "raw") (FIELDS.has(key) ? own : fields)[key] = value;
+  // Object.fromEntries keeps a key such as `__proto__` as data, where assigning it would set the prototype.
+  const attributeEntries = Object.entries(attributes).filter(([, value]) => value !== undefined);
+  const spanEntries = Object.entries(span).filter(([key, value]) => value !== undefined && key !== "attributes" && key !== "raw");
+  const kept = Object.fromEntries(attributeEntries.filter(([key, value]) => isMetadata(key, value))), said = Object.fromEntries(attributeEntries.filter(([key, value]) => !isMetadata(key, value)));
+  const own = Object.fromEntries(spanEntries.filter(([key]) => FIELDS.has(key))), fields = Object.fromEntries(spanEntries.filter(([key]) => !FIELDS.has(key)));
   const parent = text(span.parentId), operation = text(kept["gen_ai.operation.name"]) ?? "", task = text(kept["openmerit.task"]), model = text(kept["gen_ai.request.model"]), error = text(kept["error.type"]);
   if ([id, traceId, parent, operation, task, model, error].some(tooLong)) return `Its ID, trace ID, task, model or error type is longer than ${LONGEST} bytes.`;
   const metadata = JSON.stringify({
