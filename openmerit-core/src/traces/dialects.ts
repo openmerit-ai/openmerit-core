@@ -1,7 +1,8 @@
 // Spans from instrumentations that predate the GenAI conventions, converted to them on arrival: the
 // Vercel AI SDK's legacy `ai.*` spans (its LegacyOpenTelemetry, and experimental_telemetry in AI SDK 4
 // and 5), OpenLLMetry's `gen_ai.prompt.N.*` attributes from before its 0.5 conventions, and Langfuse's
-// `langfuse.observation.*` attributes. A span that already names its GenAI operation is left as it is.
+// `langfuse.observation.*` attributes, and the raw requests and responses the capture package sends. A span
+// that already names its GenAI operation is left as it is.
 // Each conversion moves what it reads into the conventions' attributes and leaves every other
 // attribute in place, so nothing the application sent is lost.
 import type { ChatMessage, OutputMessage, Part, ToolDefinition } from "./types.ts";
@@ -11,7 +12,8 @@ type Attributes = Record<string, unknown>;
 /** Converts `attributes` in place, from the dialect it is in, if any. `name` is the span's name. */
 export function convertDialect(name: string, attributes: Attributes): void {
   if (Object.hasOwn(attributes, "gen_ai.operation.name")) return;
-  if (typeof attributes["ai.operationId"] === "string") aiSdk(attributes);
+  if (typeof attributes["openmerit.capture.api"] === "string") captured(attributes);
+  else if (typeof attributes["ai.operationId"] === "string") aiSdk(attributes);
   else if (typeof attributes["langfuse.observation.type"] === "string") langfuse(name, attributes);
   // OpenLLMetry names its request type; a span of another type, such as an embedding or a rerank, is not a call to convert.
   else if (own(attributes, "llm.request.type") ? attributes["llm.request.type"] === "chat" || attributes["llm.request.type"] === "completion" : Object.keys(attributes).some(key => PROMPT.test(key) || COMPLETION.test(key))) openLlmetry(attributes);
@@ -80,6 +82,8 @@ function parts(content: unknown, depth = 0): Part[] {
     switch (part.type) {
       case "text": case "input_text": case "output_text": return { type: "text", content: text(part.text) ?? text(part.content) ?? "" };
       case "reasoning": case "thinking": return { type: "reasoning", content: text(part.text) ?? text(part.thinking) ?? text(part.content) ?? "" };
+      // Anthropic's encrypted thinking: reasoning whose text the provider does not show.
+      case "redacted_thinking": return { type: "reasoning", content: "" };
       case "image_url": return media(text(record(part.image_url)?.url) ?? text(part.image_url) ?? "", null);
       case "image": {
         // Anthropic's { source: { type: "base64", media_type, data } }, or the AI SDK's { image, mimeType }.
@@ -362,25 +366,105 @@ function langfuse(name: string, attributes: Attributes) {
   const cost = number(record(parsed(take(attributes, "langfuse.observation.cost_details")))?.total);
   if (cost !== undefined && !own(attributes, "openmerit.cost.usd")) attributes["openmerit.cost.usd"] = cost;
   const parameters = record(parsed(attributes["langfuse.observation.model.parameters"]));
-  if (parameters) langfuseParameters(attributes, parameters);
+  if (parameters) {
+    const left = requestParameters(attributes, parameters);
+    if (Object.keys(left).length) attributes["langfuse.observation.model.parameters"] = JSON.stringify(left);
+    else delete attributes["langfuse.observation.model.parameters"];
+  }
   if (attributes["langfuse.observation.level"] === "ERROR" && !own(attributes, "error.type")) attributes["error.type"] = "_OTHER";
 }
 
-/** A generation's model parameters, as OpenAI's request names them, in the conventions' attributes. Parameters no attribute holds are kept. */
-function langfuseParameters(attributes: Attributes, parameters: Attributes) {
+/** A request's settings, as OpenAI's and Anthropic's requests name them, in the conventions' attributes; returns the ones no attribute holds. */
+function requestParameters(attributes: Attributes, parameters: Attributes): Attributes {
   const left: Attributes = {};
   const set = (key: string, value: unknown) => { if (!own(attributes, key)) attributes[key] = value; };
-  const NUMBERS: Record<string, string> = { temperature: "temperature", top_p: "top_p", max_tokens: "max_tokens", max_completion_tokens: "max_tokens", max_output_tokens: "max_tokens", frequency_penalty: "frequency_penalty", presence_penalty: "presence_penalty", seed: "seed", n: "choice.count" };
+  const NUMBERS: Record<string, string> = {
+    temperature: "temperature", top_p: "top_p", top_k: "top_k", max_tokens: "max_tokens", max_completion_tokens: "max_tokens", max_output_tokens: "max_tokens",
+    frequency_penalty: "frequency_penalty", presence_penalty: "presence_penalty", seed: "seed", n: "choice.count",
+  };
+  const texts = (value: unknown) => typeof value === "string" || (Array.isArray(value) && value.every(item => typeof item === "string"));
   for (const [key, value] of Object.entries(parameters)) {
     const format = key === "response_format" ? record(value) : null;
     const schema = record(record(format?.json_schema)?.schema);
     if (Object.hasOwn(NUMBERS, key) && number(value) !== undefined) set(`gen_ai.request.${NUMBERS[key]}`, number(value));
-    else if (key === "stop" && (typeof value === "string" || (Array.isArray(value) && value.every(item => typeof item === "string")))) set("gen_ai.request.stop_sequences", typeof value === "string" ? [value] : value);
+    else if ((key === "stop" || key === "stop_sequences") && texts(value)) set("gen_ai.request.stop_sequences", typeof value === "string" ? [value] : value);
+    else if (key === "reasoning_effort" && typeof value === "string") set("gen_ai.request.reasoning.level", value);
+    else if (key === "stream" && typeof value === "boolean") set("gen_ai.request.stream", value);
     else if (format?.type === "text") set("gen_ai.output.type", "text");
     else if (format?.type === "json_object") set("gen_ai.output.type", "json");
     else if (format?.type === "json_schema" && schema) { set("gen_ai.output.type", "json"); set("openmerit.output.schema", schema); }
     else put(left, key, value);
   }
-  if (Object.keys(left).length) attributes["langfuse.observation.model.parameters"] = JSON.stringify(left);
-  else delete attributes["langfuse.observation.model.parameters"];
+  return left;
+}
+
+// Calls the capture package recorded (openmerit-core/capture): the provider's own request and response,
+// which it sends as openmerit.raw.request and openmerit.raw.response and the server keeps as they were,
+// converted here to the conventions' attributes. `openmerit.capture.api` names the API they are in.
+const OPENAI_HOSTS: Record<string, string> = {
+  "api.openai.com": "openai", "openrouter.ai": "openrouter", "api.groq.com": "groq", "api.deepseek.com": "deepseek", "api.x.ai": "x_ai", "api.mistral.ai": "mistral_ai",
+  "api.together.xyz": "together_ai", "api.fireworks.ai": "fireworks_ai", "generativelanguage.googleapis.com": "gcp.gemini",
+};
+
+function captured(attributes: Attributes) {
+  const api = take(attributes, "openmerit.capture.api"), request = record(attributes["openmerit.raw.request"]), response = record(attributes["openmerit.raw.response"]);
+  if ((api !== "openai.chat.completions" && api !== "anthropic.messages") || !request) return;
+  attributes["gen_ai.operation.name"] = "chat";
+  const host = attributes["server.address"];
+  if (!own(attributes, "gen_ai.provider.name")) {
+    attributes["gen_ai.provider.name"] = api === "anthropic.messages" ? "anthropic" : typeof host === "string" && Object.hasOwn(OPENAI_HOSTS, host) ? OPENAI_HOSTS[host]! : typeof host === "string" ? host : "openai";
+  }
+  if (typeof request.model === "string") attributes["gen_ai.request.model"] ??= request.model;
+  if (typeof response?.model === "string") attributes["gen_ai.response.model"] ??= response.model;
+  if (typeof response?.id === "string") attributes["gen_ai.response.id"] ??= response.id;
+  const { messages, tools, system, model: _model, ...settings } = request;
+  requestParameters(attributes, settings);
+  if (api === "openai.chat.completions") {
+    setConversation(attributes, messages);
+    if (Array.isArray(tools)) attributes["gen_ai.tool.definitions"] ??= tools.map(item => {
+      const tool = record(item) ?? {}, fn = record(tool.function);
+      // A function may leave parameters out, which OpenAI reads as taking none.
+      return fn ? { type: "function", name: text(fn.name) ?? "", description: text(fn.description), parameters: record(fn.parameters) ?? { type: "object", properties: {} } } satisfies ToolDefinition : { ...tool, type: text(tool.type) ?? "function", name: text(tool.name) ?? "" };
+    });
+    const choices = Array.isArray(response?.choices) ? response.choices.map(record).filter(item => item !== null) : [];
+    const output = choices.flatMap(choice => { const said = message(choice.message); const reason = finish(choice.finish_reason); return said ? [{ ...said, ...(reason ? { finish_reason: reason } : {}) }] : []; });
+    if (output.length) attributes["gen_ai.output.messages"] ??= output;
+    const reasons = output.map(item => item.finish_reason).filter((item): item is string => !!item);
+    if (reasons.length) attributes["gen_ai.response.finish_reasons"] ??= reasons;
+    const usage = record(response?.usage);
+    if (usage) {
+      for (const [to, value] of [["input_tokens", usage.prompt_tokens], ["output_tokens", usage.completion_tokens], ["cache_read.input_tokens", record(usage.prompt_tokens_details)?.cached_tokens], ["reasoning.output_tokens", record(usage.completion_tokens_details)?.reasoning_tokens]] as const) {
+        if (number(value) !== undefined) attributes[`gen_ai.usage.${to}`] ??= number(value);
+      }
+    }
+    return;
+  }
+  // Anthropic: system instructions apart from the messages, tools with input_schema, and content blocks. Its
+  // output_config asks for a JSON schema (format) and a reasoning effort.
+  const config = record(settings.output_config), format = record(config?.format);
+  if (format?.type === "json_schema" && record(format.schema)) { attributes["gen_ai.output.type"] ??= "json"; attributes["openmerit.output.schema"] ??= record(format.schema); }
+  if (typeof config?.effort === "string") attributes["gen_ai.request.reasoning.level"] ??= config.effort;
+  const instructions = parts(typeof system === "string" ? system : Array.isArray(system) ? system : null);
+  if (instructions.length) attributes["gen_ai.system_instructions"] ??= instructions;
+  const input = Array.isArray(messages) ? messages.map(message) : [];
+  if (input.length && input.every(item => item !== null)) attributes["gen_ai.input.messages"] ??= input;
+  if (Array.isArray(tools)) attributes["gen_ai.tool.definitions"] ??= tools.map(item => {
+    const tool = record(item) ?? {};
+    // A server tool, such as web search, is the provider's to run: its type names it.
+    if (tool.input_schema === undefined && typeof tool.type === "string" && tool.type !== "custom") return { ...tool, type: tool.type, name: text(tool.name) ?? "" };
+    return { type: "function", name: text(tool.name) ?? "", description: text(tool.description), parameters: record(tool.input_schema) } satisfies ToolDefinition;
+  });
+  const answer = response ? message({ role: "assistant", content: response.content }) : null;
+  const reason = finish(response?.stop_reason);
+  if (answer) attributes["gen_ai.output.messages"] ??= [{ ...answer, ...(reason ? { finish_reason: reason } : {}) }];
+  if (reason) attributes["gen_ai.response.finish_reasons"] ??= [reason];
+  const usage = record(response?.usage);
+  if (usage) {
+    // Anthropic counts cache reads and writes apart from input_tokens; the conventions' input includes them.
+    const read = number(usage.cache_read_input_tokens), written = number(usage.cache_creation_input_tokens), input = number(usage.input_tokens);
+    if (input !== undefined) attributes["gen_ai.usage.input_tokens"] ??= input + (read ?? 0) + (written ?? 0);
+    if (number(usage.output_tokens) !== undefined) attributes["gen_ai.usage.output_tokens"] ??= number(usage.output_tokens);
+    if (read !== undefined) attributes["gen_ai.usage.cache_read.input_tokens"] ??= read;
+    if (written !== undefined) attributes["gen_ai.usage.cache_write.input_tokens"] ??= written;
+  }
 }
