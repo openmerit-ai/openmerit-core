@@ -2,7 +2,7 @@
 // a self-hosted Postgres is reached with, here talking to a PGlite behind a socket. No network.
 // With OPENMERIT_TEST_POSTGRES_URL set, the same tests also run on that Postgres server.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -253,6 +253,49 @@ function suite(driver: string, open: () => Promise<Database>, concurrent = true)
       [[run], ["f7", "f3"], []], "read by its run, beside a call's, and a call's ID is not a run's");
     await traces.addFeedback(mine, [{ ...edit, id: "f6", "source\u0000": "app" } as Feedback]);
     assert.deepEqual((await traces.feedback(mine, { calls: ["a"] })).find(item => item.id === "f6"), { ...edit, id: "f6", source: "app" }, "NUL characters are removed from keys too");
+  });
+
+  test(`${driver}: a task's runs are read back whole with their feedback, newest first, by feedback, or as a seeded random sample`, async () => {
+    const traces = await store(), mine = scope();
+    const at = (id: string, trace: string, time: string, attributes: Partial<CallAttributes> = {}) => ({ ...call(id, `${TODAY}T${time}.000Z`, attributes), traceId: trace });
+    // Written out of order: a run's calls come back in the order they started.
+    await traces.write(mine, [
+      at("r1-late", "r1", "11:00:00", { "gen_ai.request.model": "gpt-5-mini" }), at("r1-early", "r1", "10:00:00"), at("r1-other", "r1", "10:30:00", { "openmerit.task": "support/reply" }), { ...lookup, traceId: "r1" },
+      at("r2", "r2", "09:00:00"),
+      { ...bare("r3", `${TODAY}T12:00:00.000Z`), traceId: "r3" },
+      { ...call("r4", "2026-09-01T09:00:00.000Z"), traceId: "r4" },
+      at("r5", "r5", "13:00:00", { "openmerit.task": "support/reply" }),
+      at("r6", "r6", "08:00:00"), at("r6-other", "r6", "08:00:05", { "openmerit.task": "support/reply" }),
+    ]);
+    const time = `${TODAY}T14:00:00.000Z`;
+    await traces.addFeedback(mine, [
+      { id: "on-r2", callId: "r2", kind: "explicit", name: "thumbs", value: false, time }, { id: "on-r1", traceId: "r1", kind: "explicit", name: "rating", value: 4, time },
+      { id: "on-r1-other", callId: "r1-other", kind: "explicit", name: "thumbs", value: true, time }, { id: "on-r6-other", callId: "r6-other", kind: "explicit", name: "thumbs", value: true, time },
+    ]);
+    const shape = (runs: Awaited<ReturnType<typeof traces.runs>>) => runs.map(run => [run.traceId, run.calls.map(item => item.id), run.feedback.map(item => item.id)]);
+    const task = "support/triage";
+
+    // r3 kept no content and r4 started before content's retention, so neither has an input to replay; r5 is another task's.
+    assert.deepEqual(shape(await traces.runs(mine, { task })), [["r1", ["r1-early", "r1-late"], ["on-r1"]], ["r2", ["r2"], ["on-r2"]], ["r6", ["r6"], []]]);
+    assert.deepEqual((await traces.runs(mine, { task }))[0]!.calls[0], at("r1-early", "r1", "10:00:00"), "calls come back with their content");
+    assert.deepEqual(shape(await traces.runs(mine, { task, feedback: true })), [["r1", ["r1-early", "r1-late"], ["on-r1"]], ["r2", ["r2"], ["on-r2"]]], "feedback on another task's call does not count");
+    assert.deepEqual(shape(await traces.runs(mine, { task, model: "gpt-5-mini" })), [["r1", ["r1-late"], ["on-r1"]]]);
+    assert.deepEqual(shape(await traces.runs(mine, { task, from: `${TODAY}T08:30:00Z`, to: `${TODAY}T10:30:00Z` })), [["r1", ["r1-early"], ["on-r1"]], ["r2", ["r2"], ["on-r2"]]]);
+    assert.deepEqual(shape(await traces.runs(mine, { task, limit: 1 })), [["r1", ["r1-early", "r1-late"], ["on-r1"]]]);
+    assert.deepEqual(await traces.runs(scope(), { task }), [], "another account sees none");
+
+    // A seeded sample is in the order of md5(trace ID:seed), so it is the same every time, and a later run does not move the others.
+    const seeded = (seed: string, ids: string[]) => [...ids].sort((a, b) => createHash("md5").update(`${a}:${seed}`).digest("hex").localeCompare(createHash("md5").update(`${b}:${seed}`).digest("hex")));
+    for (const seed of ["a", "b", "c"]) assert.deepEqual((await traces.runs(mine, { task, seed })).map(run => run.traceId), seeded(seed, ["r1", "r2", "r6"]), seed);
+    await traces.write(mine, [at("r7", "r7", "15:00:00")]);
+    assert.deepEqual((await traces.runs(mine, { task, seed: "a" })).map(run => run.traceId), seeded("a", ["r1", "r2", "r6", "r7"]));
+    assert.deepEqual((await traces.runs(mine, { task, seed: "a", limit: 2 })).map(run => run.traceId), seeded("a", ["r1", "r2", "r6", "r7"]).slice(0, 2));
+    await assert.rejects(traces.runs(mine, { task, from: "yesterday" }), /from must be an ISO 8601 time/);
+
+    // A read holds at most 1,000 calls: a run that would pass that is left out whole, not cut short.
+    const many = scope(), long = (trace: string, count: number, hour: string) => Array.from({ length: count }, (_, i) => at(`${trace}-${i}`, trace, `${hour}:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`));
+    await traces.write(many, [...long("big", 600, "12"), ...long("mid", 500, "11"), ...long("small", 3, "10")]);
+    assert.deepEqual((await traces.runs(many, { task })).map(run => [run.traceId, run.calls.length]), [["big", 600]]);
   });
 }
 

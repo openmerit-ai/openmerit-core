@@ -81,6 +81,9 @@ export interface Usage { task: string | null; model: string | null; calls: numbe
 /** Calls with no task that share system instructions: null when they had none. */
 export interface Unassigned { instructions: unknown; calls: number; latest: string[] }
 
+/** One run of a task: the task's calls in it, oldest first, and the feedback on those calls or on the run, oldest first. */
+export interface Run { traceId: string; calls: StoredCall[]; feedback: Feedback[] }
+
 /** Something the store would not keep, and why, in one sentence. */
 export interface Rejected { id: string; reason: string }
 
@@ -100,6 +103,17 @@ export interface TraceStore {
    * `to` exclusive, each in ISO 8601 with a time zone.
    */
   calls(scope: Scope, query?: { task?: string; model?: string; from?: string; to?: string; limit?: number }): Promise<StoredCall[]>;
+  /**
+   * Runs of one task, for model selection to read real inputs from, whatever method it uses: up to `limit`
+   * runs (default 20, at most 500) and 1,000 calls in all, counting only calls whose content the store
+   * still keeps. A run whose calls would pass 1,000 is left out whole, with the runs after it. With `seed`, a
+   * random sample in an order the seed fixes: the same seed gives the same runs, and a run that arrives
+   * later takes its place in that order without moving the others. Without one, the newest runs first.
+   * `feedback` keeps only runs with feedback on one of the task's calls in them, or on the run itself;
+   * feedback skews toward complaints, so such runs are no random sample. `model`, `from` (inclusive, by
+   * default the oldest day of content) and `to` (exclusive) filter the calls, in ISO 8601 with a time zone.
+   */
+  runs(scope: Scope, query: { task: string; model?: string; from?: string; to?: string; feedback?: boolean; seed?: string; limit?: number }): Promise<Run[]>;
   /** Calls, tokens and cost by task and model, between `from` (inclusive) and `to` (exclusive). */
   usage(scope: Scope, range: { from: string; to: string }): Promise<Usage[]>;
   /**
@@ -181,6 +195,8 @@ const MAX_SPAN_BYTES = 128 * 1024 * 1024;
 const CHUNK_BYTES = 16 * 1024 * 1024;
 
 const DAY_MS = 86_400_000;
+/** The most calls one read of runs returns, so it holds a bounded amount of content. */
+const MAX_RUN_CALLS = 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** A time in ISO 8601 with its time zone, as an instant at UTC; null for any other form, whose day would depend on where it is read. */
@@ -380,6 +396,14 @@ export async function traceStore(database: Database, options: { retention?: Rete
     return rows.map(row => assembled(row, byKey.get(`${row.day}/${row.id}`), bodies));
   };
 
+  /** The feedback on these calls and on these runs, by their trace IDs, oldest first. */
+  const feedbackOn = async (database: Pick<Database, "query">, scope: Scope, calls: readonly string[], runs: readonly string[]): Promise<Feedback[]> => {
+    if (!calls.length && !runs.length) return [];
+    const rows = await database.query<{ feedback: Feedback }>(`SELECT feedback FROM openmerit.feedback WHERE account_id = $1 AND project_id = $2
+      AND (call_id IN (SELECT jsonb_array_elements_text($3::jsonb)) OR trace_id IN (SELECT jsonb_array_elements_text($4::jsonb))) ORDER BY time, id`, [scope.accountId, scope.projectId, JSON.stringify(calls), JSON.stringify(runs)]);
+    return rows.map(row => row.feedback);
+  };
+
   return {
     async write(scope, spans) {
       const window = cutoffs(now());
@@ -470,6 +494,42 @@ export async function traceStore(database: Database, options: { retention?: Rete
       });
     },
 
+    async runs(scope, query) {
+      const window = cutoffs(now());
+      const from = query.from === undefined ? `${window.content}T00:00:00.000Z` : argument(query.from, "from"), to = query.to === undefined ? null : argument(query.to, "to");
+      const params: unknown[] = [scope.accountId, scope.projectId, query.task, from];
+      const add = (value: unknown) => { params.push(value); return `$${params.length}`; };
+      // The days are written into the statement, as withContent does, so Postgres reads and locks only their partitions.
+      const first = from.slice(0, 10) < window.content ? window.content : from.slice(0, 10), last = to === null ? shift(window.today, 1) : to.slice(0, 10);
+      const days = (alias: string) => `${alias}.day >= '${first}' AND ${alias}.day <= '${last}'`;
+      if (![first, last].every(day => DAY.test(day)) || first > last) return [];
+      const kept = `s.account_id = $1 AND s.project_id = $2 AND s.task = $3 AND s.operation <> 'execute_tool' AND s.start_time >= $4::timestamptz AND ${days("s")}`
+        + (to === null ? "" : ` AND s.start_time < ${add(to)}::timestamptz`) + (query.model === undefined ? "" : ` AND s.model = ${add(query.model)}`)
+        + ` AND EXISTS (SELECT 1 FROM openmerit.content c WHERE c.account_id = s.account_id AND c.project_id = s.project_id AND c.day = s.day AND c.id = s.id AND ${days("c")})`;
+      // The calls' own filters, which the second statement reads them by again.
+      const filters = params.length;
+      const withFeedback = query.feedback ? ` AND EXISTS (SELECT 1 FROM openmerit.feedback f WHERE f.account_id = s.account_id AND f.project_id = s.project_id AND (f.call_id = s.id OR f.trace_id = s.trace_id))` : "";
+      // md5 is hex, and the C collation sorts it the same on every server.
+      const order = query.seed === undefined ? "max(s.start_time) DESC" : `md5(s.trace_id || ':' || ${add(query.seed)}) COLLATE "C"`;
+      const limit = add(typeof query.limit === "number" && Number.isFinite(query.limit) ? Math.max(1, Math.min(Math.trunc(query.limit), 500)) : 20);
+      return snapshot(async tx => {
+        const found = await tx.query<{ trace_id: string; calls: number }>(`SELECT s.trace_id, count(*)::int AS calls FROM openmerit.spans s WHERE ${kept}${withFeedback}
+          GROUP BY s.trace_id ORDER BY ${order}, s.trace_id LIMIT ${limit}`, params);
+        const picked: string[] = [];
+        let total = 0;
+        for (const run of found) { total += run.calls; if (total > MAX_RUN_CALLS) break; picked.push(run.trace_id); }
+        if (!picked.length) return [];
+        const rows = await tx.query<MetadataRow & { trace_id: string }>(`SELECT s.id, to_char(s.day, 'YYYY-MM-DD') AS day, s.span, s.trace_id FROM openmerit.spans s
+          WHERE ${kept} AND s.trace_id IN (SELECT json_array_elements_text($${filters + 1}::json)) ORDER BY s.start_time, s.id`, [...params.slice(0, filters), JSON.stringify(picked)]);
+        const calls = (await withContent(tx, scope, rows)) as StoredCall[];
+        const feedback = await feedbackOn(tx, scope, calls.map(call => call.id), picked);
+        const runs = new Map<string, Run>(picked.map(traceId => [traceId, { traceId, calls: [], feedback: [] }])), runOf = new Map<string, string>();
+        for (const call of calls) { runs.get(call.traceId)?.calls.push(call); runOf.set(call.id, call.traceId); }
+        for (const item of feedback) runs.get(item.traceId ?? runOf.get(item.callId ?? "") ?? "")?.feedback.push(item);
+        return [...runs.values()];
+      });
+    },
+
     async usage(scope, range) {
       const from = argument(range.from, "from"), to = argument(range.to, "to");
       const rows = await database.query<{ task: string | null; model: string | null; calls: number; errors: number; input_tokens: number; output_tokens: number; cost_usd: number | null }>(
@@ -527,13 +587,7 @@ export async function traceStore(database: Database, options: { retention?: Rete
       return { stored: rows.size, rejected };
     },
 
-    async feedback(scope, on) {
-      const calls = on.calls ?? [], runs = on.runs ?? [];
-      if (!calls.length && !runs.length) return [];
-      const rows = await database.query<{ feedback: Feedback }>(`SELECT feedback FROM openmerit.feedback WHERE account_id = $1 AND project_id = $2
-        AND (call_id IN (SELECT jsonb_array_elements_text($3::jsonb)) OR trace_id IN (SELECT jsonb_array_elements_text($4::jsonb))) ORDER BY time, id`, [scope.accountId, scope.projectId, JSON.stringify(calls), JSON.stringify(runs)]);
-      return rows.map(row => row.feedback);
-    },
+    feedback: (scope, on) => feedbackOn(database, scope, on.calls ?? [], on.runs ?? []),
 
     async expire(at = now()) {
       const { content: oldestContent, metadata: oldest } = cutoffs(at);

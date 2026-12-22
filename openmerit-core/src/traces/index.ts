@@ -6,4 +6,4 @@ export type {
   StoredCall, StoredSpan, StoredToolExecution, TextPart, ToolCallPart, ToolCallResponsePart, ToolDefinition, ToolExecutionAttributes, TranscriptionPart, UriPart,
 } from "./types.ts";
 export { replay, replayRequest, type Answer, type Replay, type ReplayRequest } from "./replay.ts";
-export { DEFAULT_RETENTION, pglite, postgres, traceStore, type Database, type Retention, type Scope, type TraceStore, type Usage } from "./store.ts";
+export { DEFAULT_RETENTION, pglite, postgres, traceStore, type Database, type Retention, type Run, type Scope, type TraceStore, type Usage } from "./store.ts";
