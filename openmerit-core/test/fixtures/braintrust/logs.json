@@ -1,0 +1,894 @@
+{
+  "data": [
+    {
+      "_pagination_key": "p07722017015464853506",
+      "_xact_id": "1000198420881736782",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420881736782",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        }
+      ],
+      "classifications": null,
+      "comments": null,
+      "context": {
+        "caller_filename": "file:///home/user/workspace/repo/.amp/in/orb-backup/braintrust/seed.mjs",
+        "caller_functionname": "traced.name",
+        "caller_lineno": 38,
+        "span_origin": {
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:49:50.872Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "a0e07916985f9738",
+      "input": [
+        {
+          "id": "42"
+        }
+      ],
+      "is_root": false,
+      "log_id": "g",
+      "metadata": null,
+      "metrics": {
+        "duration": 0.0009999275207519531,
+        "end": 1797922190.873,
+        "start": 1797922190.872
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": {
+        "id": "42",
+        "status": "shipped"
+      },
+      "project_id": "bt-project",
+      "root_span_id": "01a29c8375f675a8a95d4a511f66ceda",
+      "scores": null,
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 2,
+        "name": "lookup_order",
+        "type": "tool"
+      },
+      "span_id": "306eb024a6ff6a3b",
+      "span_parents": [
+        "7053acd990ad8c56"
+      ],
+      "tags": null
+    },
+    {
+      "_pagination_key": "p07722017015464853505",
+      "_xact_id": "1000198420881736782",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420881736782",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        }
+      ],
+      "classifications": null,
+      "comments": null,
+      "context": {
+        "span_origin": {
+          "instrumentation": {
+            "name": "openai"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:49:50.842Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "50479a378e944860",
+      "input": [
+        {
+          "content": "You answer questions about orders.",
+          "role": "system"
+        },
+        {
+          "content": "Where is order 973?",
+          "role": "user"
+        }
+      ],
+      "is_root": false,
+      "log_id": "g",
+      "metadata": {
+        "max_tokens": 200,
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "temperature": 0.2,
+        "tools": [
+          {
+            "function": {
+              "description": "Look up an order",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "metrics": {
+        "completion_tokens": 9,
+        "duration": 0.029999971389770508,
+        "end": 1797922190.872,
+        "estimated_cost": 0.000023549999999999996,
+        "prompt_cached_tokens": 0,
+        "prompt_tokens": 121,
+        "start": 1797922190.842,
+        "time_to_first_token": 0.029999971389770508,
+        "tokens": 130
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": [
+        {
+          "finish_reason": "tool_calls",
+          "index": 0,
+          "message": {
+            "content": null,
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"id\":\"42\"}",
+                  "name": "lookup_order"
+                },
+                "id": "call_1",
+                "type": "function"
+              }
+            ]
+          }
+        }
+      ],
+      "project_id": "bt-project",
+      "root_span_id": "01a29c8375f675a8a95d4a511f66ceda",
+      "scores": null,
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 1,
+        "name": "Chat Completion",
+        "type": "llm"
+      },
+      "span_id": "6e6e6a20bc77b002",
+      "span_parents": [
+        "7053acd990ad8c56"
+      ],
+      "tags": null
+    },
+    {
+      "_pagination_key": "p07722017015464853507",
+      "_xact_id": "1000198420881736782",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420881736782",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        }
+      ],
+      "classifications": null,
+      "comments": null,
+      "context": {
+        "span_origin": {
+          "instrumentation": {
+            "name": "openai"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:49:50.873Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "976370d5833596c2",
+      "input": [
+        {
+          "content": "You answer questions about orders.",
+          "role": "system"
+        },
+        {
+          "content": "Where is order 973?",
+          "role": "user"
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"id\":\"42\"}",
+                "name": "lookup_order"
+              },
+              "id": "call_1",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "{\"id\":\"42\",\"status\":\"shipped\"}",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ],
+      "is_root": false,
+      "log_id": "g",
+      "metadata": {
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "tools": [
+          {
+            "function": {
+              "description": "Look up an order",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "metrics": {
+        "completion_tokens": 9,
+        "duration": 0.0070002079010009766,
+        "end": 1797922190.88,
+        "estimated_cost": 0.000026399999999999998,
+        "prompt_cached_tokens": 0,
+        "prompt_tokens": 140,
+        "start": 1797922190.873,
+        "time_to_first_token": 0.0070002079010009766,
+        "tokens": 149
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "content": "Order 42 has shipped.",
+            "role": "assistant"
+          }
+        }
+      ],
+      "project_id": "bt-project",
+      "root_span_id": "01a29c8375f675a8a95d4a511f66ceda",
+      "scores": null,
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 3,
+        "name": "Chat Completion",
+        "type": "llm"
+      },
+      "span_id": "48eae7c0915a282a",
+      "span_parents": [
+        "7053acd990ad8c56"
+      ],
+      "tags": null
+    },
+    {
+      "_pagination_key": "p07722017015464853504",
+      "_xact_id": "1000198420881737164",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420881736782",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        },
+        {
+          "_xact_id": "1000198420881737164",
+          "audit_data": {
+            "action": "merge",
+            "from": null,
+            "path": [
+              "scores"
+            ],
+            "to": {
+              "rating": 0.8,
+              "thumbs": 1
+            }
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "external"
+        }
+      ],
+      "classifications": null,
+      "comments": [
+        {
+          "_pagination_key": "p07722017015489888257",
+          "_xact_id": "1000198420881737164",
+          "comment": {
+            "text": "Right answer"
+          },
+          "created": "2026-12-22T06:49:52.736Z",
+          "id": "299d46b8-1d32-435c-905b-aa9fe2cb3fa4",
+          "log_id": "g",
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "org_id": "bt-org",
+          "origin": {
+            "id": "6b6583c6c0d79c0d"
+          },
+          "project_id": "bt-project",
+          "root_span_id": "01a29c837da772868a048dd422c75a22",
+          "source": "app",
+          "span_id": "01a29c837da772868a048dd422c75a22"
+        }
+      ],
+      "context": {
+        "caller_filename": "node:internal/process/task_queues",
+        "caller_functionname": "process.processTicksAndRejections",
+        "caller_lineno": 103,
+        "span_origin": {
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:49:50.838Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "6b6583c6c0d79c0d",
+      "input": {
+        "question": "Where is order 973?"
+      },
+      "is_root": true,
+      "log_id": "g",
+      "metadata": {
+        "feature": "support",
+        "user_id": "user-7"
+      },
+      "metrics": {
+        "duration": 0.04200005531311035,
+        "end": 1797922190.88,
+        "start": 1797922190.838
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": "Order 42 has shipped.",
+      "project_id": "bt-project",
+      "root_span_id": "01a29c8375f675a8a95d4a511f66ceda",
+      "scores": {
+        "rating": 0.8,
+        "thumbs": 1
+      },
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 0,
+        "name": "support-agent",
+        "type": "task"
+      },
+      "span_id": "7053acd990ad8c56",
+      "span_parents": null,
+      "tags": [
+        "openmerit-import-test",
+        "support"
+      ]
+    },
+    {
+      "_pagination_key": "p07722017878788669442",
+      "_xact_id": "1000198420894910058",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420894910058",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        }
+      ],
+      "classifications": null,
+      "comments": null,
+      "context": {
+        "caller_filename": "file:///home/user/workspace/repo/.amp/in/orb-backup/braintrust/seed.mjs",
+        "caller_functionname": "traced.name",
+        "caller_lineno": 38,
+        "span_origin": {
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:53:12.998Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "f32dc34c5b355d56",
+      "input": [
+        {
+          "id": "42"
+        }
+      ],
+      "is_root": false,
+      "log_id": "g",
+      "metadata": null,
+      "metrics": {
+        "duration": 0.0010001659393310547,
+        "end": 1797922392.999,
+        "start": 1797922392.998
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": {
+        "id": "42",
+        "status": "shipped"
+      },
+      "project_id": "bt-project",
+      "root_span_id": "01a29c868b8a720fbd3f0a923878ff1f",
+      "scores": null,
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 2,
+        "name": "lookup_order",
+        "type": "tool"
+      },
+      "span_id": "b8ecae1dc053ce40",
+      "span_parents": [
+        "a3969fd9f9e88935"
+      ],
+      "tags": null
+    },
+    {
+      "_pagination_key": "p07722017878788669441",
+      "_xact_id": "1000198420894910058",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420894910058",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        }
+      ],
+      "classifications": null,
+      "comments": null,
+      "context": {
+        "span_origin": {
+          "instrumentation": {
+            "name": "openai"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:53:12.973Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "774007298ac4f027",
+      "input": [
+        {
+          "content": "You answer questions about orders.",
+          "role": "system"
+        },
+        {
+          "content": "Where is order 156?",
+          "role": "user"
+        }
+      ],
+      "is_root": false,
+      "log_id": "g",
+      "metadata": {
+        "max_tokens": 200,
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "temperature": 0.2,
+        "tools": [
+          {
+            "function": {
+              "description": "Look up an order",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "metrics": {
+        "completion_tokens": 9,
+        "duration": 0.02499985694885254,
+        "end": 1797922392.998,
+        "estimated_cost": 0.000023549999999999996,
+        "prompt_cached_tokens": 0,
+        "prompt_tokens": 121,
+        "start": 1797922392.973,
+        "time_to_first_token": 0.02499985694885254,
+        "tokens": 130
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": [
+        {
+          "finish_reason": "tool_calls",
+          "index": 0,
+          "message": {
+            "content": null,
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"id\":\"42\"}",
+                  "name": "lookup_order"
+                },
+                "id": "call_1",
+                "type": "function"
+              }
+            ]
+          }
+        }
+      ],
+      "project_id": "bt-project",
+      "root_span_id": "01a29c868b8a720fbd3f0a923878ff1f",
+      "scores": null,
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 1,
+        "name": "Chat Completion",
+        "type": "llm"
+      },
+      "span_id": "851e9d416b60046f",
+      "span_parents": [
+        "a3969fd9f9e88935"
+      ],
+      "tags": null
+    },
+    {
+      "_pagination_key": "p07722017878788669440",
+      "_xact_id": "1000198420894974608",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420894910058",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        },
+        {
+          "_xact_id": "1000198420894974608",
+          "audit_data": {
+            "action": "merge",
+            "from": null,
+            "path": [
+              "scores"
+            ],
+            "to": {
+              "rating": 0.8,
+              "thumbs": 1
+            }
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "external"
+        }
+      ],
+      "classifications": null,
+      "comments": [
+        {
+          "_pagination_key": "p07722017883019018241",
+          "_xact_id": "1000198420894974608",
+          "comment": {
+            "text": "Right answer"
+          },
+          "created": "2026-12-22T06:53:14.069Z",
+          "id": "e0eca1e7-c947-4ab9-bb34-001803b3cc3a",
+          "log_id": "g",
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "org_id": "bt-org",
+          "origin": {
+            "id": "6f221ca92e7fe327"
+          },
+          "project_id": "bt-project",
+          "root_span_id": "01a29c86901c726f812e08b99c91cf25",
+          "source": "external",
+          "span_id": "01a29c86901c726f812e08b99c91cf25"
+        }
+      ],
+      "context": {
+        "caller_filename": "node:internal/process/task_queues",
+        "caller_functionname": "process.processTicksAndRejections",
+        "caller_lineno": 103,
+        "span_origin": {
+          "instrumentation": {
+            "name": "braintrust-js-logger"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:53:12.970Z",
+      "error": null,
+      "expected": null,
+      "facets": null,
+      "id": "6f221ca92e7fe327",
+      "input": {
+        "question": "Where is order 156?"
+      },
+      "is_root": true,
+      "log_id": "g",
+      "metadata": {
+        "feature": "support",
+        "user_id": "user-7"
+      },
+      "metrics": {
+        "duration": 0.03399991989135742,
+        "end": 1797922393.004,
+        "start": 1797922392.97
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": "Order 42 has shipped.",
+      "project_id": "bt-project",
+      "root_span_id": "01a29c868b8a720fbd3f0a923878ff1f",
+      "scores": {
+        "rating": 0.8,
+        "thumbs": 1
+      },
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 0,
+        "name": "support-agent",
+        "type": "task"
+      },
+      "span_id": "a3969fd9f9e88935",
+      "span_parents": null,
+      "tags": [
+        "openmerit-import-test",
+        "support"
+      ]
+    },
+    {
+      "_pagination_key": "p07722017878788669443",
+      "_xact_id": "1000198420894975410",
+      "audit_data": [
+        {
+          "_xact_id": "1000198420894910058",
+          "audit_data": {
+            "action": "upsert"
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "api"
+        },
+        {
+          "_xact_id": "1000198420894975410",
+          "audit_data": {
+            "action": "merge",
+            "from": null,
+            "path": [
+              "scores"
+            ],
+            "to": {
+              "accepted": 1,
+              "correct": 0
+            }
+          },
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "source": "app"
+        }
+      ],
+      "classifications": null,
+      "comments": [
+        {
+          "_pagination_key": "p07722017883071578113",
+          "_xact_id": "1000198420894975410",
+          "comment": {
+            "text": "Missing the ship date"
+          },
+          "created": "2026-12-22T06:53:14.612Z",
+          "id": "98f84332-9816-45b7-8f78-670e00b66fe7",
+          "log_id": "g",
+          "metadata": {
+            "user_id": "bt-user"
+          },
+          "org_id": "bt-org",
+          "origin": {
+            "id": "cbc1b5ab9abb6092"
+          },
+          "project_id": "bt-project",
+          "root_span_id": "01a29c86923c76899d2167882988281e",
+          "source": "app",
+          "span_id": "01a29c86923c76899d2167882988281e"
+        }
+      ],
+      "context": {
+        "span_origin": {
+          "instrumentation": {
+            "name": "openai"
+          },
+          "name": "braintrust.sdk.javascript",
+          "version": "4.4.0"
+        }
+      },
+      "created": "2026-12-22T06:53:12.999Z",
+      "error": null,
+      "expected": "Order 42 shipped on Monday.",
+      "facets": null,
+      "id": "cbc1b5ab9abb6092",
+      "input": [
+        {
+          "content": "You answer questions about orders.",
+          "role": "system"
+        },
+        {
+          "content": "Where is order 156?",
+          "role": "user"
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"id\":\"42\"}",
+                "name": "lookup_order"
+              },
+              "id": "call_1",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "{\"id\":\"42\",\"status\":\"shipped\"}",
+          "role": "tool",
+          "tool_call_id": "call_1"
+        }
+      ],
+      "is_root": false,
+      "log_id": "g",
+      "metadata": {
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "tools": [
+          {
+            "function": {
+              "description": "Look up an order",
+              "name": "lookup_order",
+              "parameters": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "metrics": {
+        "completion_tokens": 9,
+        "duration": 0.004999876022338867,
+        "end": 1797922393.004,
+        "estimated_cost": 0.000026399999999999998,
+        "prompt_cached_tokens": 0,
+        "prompt_tokens": 140,
+        "start": 1797922392.999,
+        "time_to_first_token": 0.004999876022338867,
+        "tokens": 149
+      },
+      "org_id": "bt-org",
+      "origin": null,
+      "output": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "content": "Order 42 has shipped.",
+            "role": "assistant"
+          }
+        }
+      ],
+      "project_id": "bt-project",
+      "root_span_id": "01a29c868b8a720fbd3f0a923878ff1f",
+      "scores": {
+        "accepted": 1,
+        "correct": 0
+      },
+      "span_attributes": {
+        "created_by_api_key_id": "bt-api-key",
+        "created_by_user_id": "bt-user",
+        "exec_counter": 3,
+        "name": "Chat Completion",
+        "type": "llm"
+      },
+      "span_id": "f33742fafdee6779",
+      "span_parents": [
+        "a3969fd9f9e88935"
+      ],
+      "tags": null
+    }
+  ],
+  "cursor": null
+}

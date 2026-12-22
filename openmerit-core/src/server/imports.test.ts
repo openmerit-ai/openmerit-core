@@ -52,7 +52,7 @@ function fakeLangfuse(observations: Record<string, unknown>[], scores: Record<st
   return { fetch: fake, requests, state };
 }
 
-async function setup(langfuse: ReturnType<typeof fakeLangfuse>, now = NOW) {
+async function setup(langfuse: Pick<ReturnType<typeof fakeLangfuse>, "fetch">, now = NOW) {
   const traces: Traces = await opener(() => pglite())();
   const clock = { now };
   const options: ImportOptions = { key: () => KEY, allowPrivate: false, fetch: langfuse.fetch, now: () => new Date(clock.now) };
@@ -111,6 +111,8 @@ test("a later sync reads from an hour before the last one stopped, and new rules
 
     const ruled = await setImportRules(traces, scope, added.id, [{ name: "support-generate", task: "support/answer" }], options);
     assert.ok(ruled && !("error" in ruled) && ruled.syncedTo === null, "new rules start the reading over");
+    const [reset] = await traces.database.query<{ cursor: Record<string, unknown> }>("SELECT cursor FROM openmerit.imports WHERE id = $1", [added.id]);
+    assert.deepEqual(Object.keys(reset?.cursor ?? {}), ["scores"], "scores do not depend on rules, so they are not read again");
     await syncImport(traces, added.id, options);
     assert.deepEqual(new Set(Object.values(await stored(traces))), new Set(["support/answer"]));
   } finally { await traces.store.close(); }
@@ -192,5 +194,126 @@ test("a sync the source fails partway through a week keeps what it read and star
     delete langfuse.state.refuseWhen;
     await syncImport(traces, added.id, options);
     assert.equal(Object.keys(await stored(traces)).length, 4);
+  } finally { await traces.store.close(); }
+});
+
+/**
+ * A fake Braintrust: it answers the project lookup, and runs the sync's queries against `rows` as
+ * Braintrust would: the created and _xact_id filters, the root lookup, pages of `size` by cursor in
+ * _xact_id order. With `redirect`, each result comes as a redirect to a stored copy with its cursor in a header.
+ */
+function fakeBraintrust(rows: Record<string, unknown>[], options: { size?: number; redirect?: boolean } = {}) {
+  const queries: string[] = [];
+  const fake: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "stored.example.com") return new Response(decodeURIComponent(url.searchParams.get("body")!), { headers: { "x-amz-meta-bt_cursor": url.searchParams.get("cursor") ?? "" } });
+    if (headers.get("authorization") !== "Bearer sk-bt-test-key-1234") return new Response("Unauthorized", { status: 401 });
+    if (url.pathname === "/v1/project") return Response.json({ objects: url.searchParams.get("project_name") === "test" ? [{ id: BT_PROJECT, name: "test" }] : [] });
+    if (url.pathname !== "/btql") return new Response("not found", { status: 404 });
+    const query = String((JSON.parse(String(init?.body)) as { query: string }).query);
+    queries.push(query);
+    const value = (pattern: RegExp) => pattern.exec(query)?.[1];
+    const oldest = value(/WHERE created >= '([^']+)'/)!, xact = value(/_xact_id > '(\d+)'/), recent = value(/OR created >= '([^']+)'/);
+    // A row marked hidden is committed but not yet visible to queries.
+    let found = rows.filter(row => String(row.created) >= oldest && row.hidden !== true);
+    if (/is_root = true/.test(query)) {
+      const ids = [...query.matchAll(/'([^']+)'/g)].map(match => match[1]);
+      found = found.filter(row => row.is_root === true && ids.includes(String(row.root_span_id)));
+      return Response.json({ data: found, cursor: null });
+    }
+    if (xact) found = found.filter(row => BigInt(String(row._xact_id)) > BigInt(xact) || (recent !== undefined && String(row.created) >= recent));
+    found.sort((a, b) => (BigInt(String(a._xact_id)) < BigInt(String(b._xact_id)) ? -1 : 1));
+    const offset = Number(value(/OFFSET '(\d+)'/) ?? 0), size = options.size ?? 3, page = found.slice(offset, offset + size);
+    const cursor = offset + size < found.length ? String(offset + size) : null;
+    if (options.redirect) {
+      const stored = new URL("https://stored.example.com/result");
+      stored.searchParams.set("body", encodeURIComponent(JSON.stringify({ data: page })));
+      if (cursor) stored.searchParams.set("cursor", cursor);
+      return new Response(null, { status: 302, headers: { location: stored.toString() } });
+    }
+    return Response.json({ data: page, cursor });
+  };
+  return { fetch: fake, queries };
+}
+const BT_PROJECT = "0e1fba48-ff41-4671-91b7-e41b665717ad";
+/** The fixture's two runs, as stored `ago` before NOW, with their transaction IDs from `xact` up. */
+function braintrustRuns(ago: number, xact = 100n) {
+  const rows = (JSON.parse(readFileSync(new URL("../../test/fixtures/braintrust/logs.json", import.meta.url), "utf8")) as { data: Record<string, unknown>[] }).data;
+  const first = Math.min(...rows.map(row => Date.parse(String(row.created))));
+  const shift = (time: number) => NOW - ago + (time - first);
+  return rows.map((row, index): Record<string, unknown> => {
+    const metrics = row.metrics as Record<string, number>;
+    return { ...row, _xact_id: String(xact + BigInt(index)), created: new Date(shift(Date.parse(String(row.created)))).toISOString(), metrics: { ...metrics, start: shift(metrics.start! * 1000) / 1000, end: shift(metrics.end! * 1000) / 1000 } };
+  });
+}
+
+test("a Braintrust import finds its project by name, reads 90 days of logs by transaction, and later only what changed and the last hour", async () => {
+  const rows = braintrustRuns(5 * DAY);
+  const braintrust = fakeBraintrust(rows);
+  const { traces, clock, options } = await setup({ fetch: braintrust.fetch });
+  try {
+    const bt = (fields: Record<string, unknown>) => addImport(traces, scope, { source: "braintrust", secretKey: "sk-bt-test-key-1234", ...fields }, "user-1", options);
+    assert.match(JSON.stringify(await bt({ sourceProject: "nope" })), /no project nope/);
+    assert.match(JSON.stringify(await bt({ sourceProject: "test", secretKey: "sk-bt-wrong-key-12345" })), /refused the API key/);
+    const added = await bt({ sourceProject: "test", rules: [{ traceName: "support-agent", task: "support/answer" }] });
+    assert.ok(!("error" in added));
+    assert.deepEqual([added.baseUrl, added.sourceProject, added.publicKey], ["https://api.braintrust.dev", BT_PROJECT, null]);
+    const first = await syncImport(traces, added.id, options);
+    assert.equal(first?.lastError, null);
+    assert.equal(first?.calls, 4);
+    // Every call has its task, even where its run's root span came in a later page and was looked up.
+    assert.deepEqual(new Set(Object.values(await stored(traces))), new Set(["support/answer"]));
+    assert.ok(braintrust.queries.some(query => /is_root = true/.test(query)), "a root span outside the page was looked up");
+    assert.equal((await traces.store.feedback(scope, { calls: ["f33742fafdee6779"] })).length, 4);
+    assert.ok(!braintrust.queries[0]!.includes("_xact_id >"), "the first sync reads all 90 days");
+
+    // Two hours on, a person changes a score on an old call: only that span is read again.
+    clock.now = NOW + 2 * 60 * 60_000;
+    const answer = rows.find(row => row.span_id === "f33742fafdee6779")!;
+    Object.assign(answer, { _xact_id: "500", scores: { accepted: 1, correct: 1 } });
+    braintrust.queries.length = 0;
+    const second = await syncImport(traces, added.id, options);
+    assert.match(braintrust.queries[0]!, /_xact_id > '107' OR created >= '2026-12-21T11:00:00.000Z'/);
+    assert.equal(second?.calls, 1);
+    const correct = (await traces.store.feedback(scope, { calls: ["f33742fafdee6779"] })).filter(item => item.name === "correct");
+    assert.deepEqual(correct.map(item => item.value), [1], "the changed score replaced the first");
+
+    // A change committed before the last one read, but visible only after that sync, is read by the next.
+    clock.now = NOW + 4 * 60 * 60_000;
+    const late = rows.find(row => row.span_id === "851e9d416b60046f")!;
+    Object.assign(late, { _xact_id: "600", scores: { accepted: 0 }, hidden: true });
+    Object.assign(answer, { _xact_id: "601", scores: { accepted: 1, correct: 1, helpful: 1 } });
+    await syncImport(traces, added.id, options);
+    late.hidden = false;
+    clock.now = NOW + 6 * 60 * 60_000;
+    braintrust.queries.length = 0;
+    await syncImport(traces, added.id, options);
+    assert.match(braintrust.queries[0]!, /_xact_id > '500'/, "from where the last finished sync started");
+    assert.deepEqual((await traces.store.feedback(scope, { calls: ["851e9d416b60046f"] })).map(item => [item.name, item.value]), [["accepted", 0]]);
+
+    // New rules read every call again, from the start.
+    await setImportRules(traces, scope, added.id, [{ name: "Chat Completion", task: "support/chat" }], options);
+    const [reset] = await traces.database.query<{ cursor: Record<string, unknown> }>("SELECT cursor FROM openmerit.imports WHERE id = $1", [added.id]);
+    assert.deepEqual(reset?.cursor, {});
+  } finally { await traces.store.close(); }
+});
+
+test("a Braintrust result sent as a redirect is read from where it points, without the API key, and one to a private address is refused", async () => {
+  const braintrust = fakeBraintrust(braintrustRuns(DAY), { size: 3, redirect: true });
+  const seen: Headers[] = [];
+  const watched: typeof fetch = async (input, init) => { if (new URL(String(input)).hostname === "stored.example.com") seen.push(new Headers(init?.headers)); return braintrust.fetch(input, init); };
+  const { traces, options } = await setup({ fetch: watched });
+  try {
+    const added = await addImport(traces, scope, { source: "braintrust", sourceProject: "test", secretKey: "sk-bt-test-key-1234" }, "user-1", options);
+    assert.ok(!("error" in added));
+    const synced = await syncImport(traces, added.id, options);
+    assert.equal(synced?.lastError, null);
+    assert.equal(Object.keys(await stored(traces)).length, 4, "every page, by the cursor in the stored copy's header");
+    assert.ok(seen.length >= 3 && seen.every(headers => !headers.has("authorization")));
+
+    const inside: typeof fetch = async (input, init) => (new URL(String(input)).pathname === "/btql" ? new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } }) : braintrust.fetch(input, init));
+    const refused = await syncImport(traces, added.id, { ...options, fetch: inside });
+    assert.match(refused?.lastError ?? "", /redirected \/btql to an address the server does not follow/);
   } finally { await traces.store.close(); }
 });

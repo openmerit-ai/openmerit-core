@@ -1,7 +1,7 @@
 // Spans from instrumentations that predate the GenAI conventions, converted to them on arrival: the
 // Vercel AI SDK's legacy `ai.*` spans (its LegacyOpenTelemetry, and experimental_telemetry in AI SDK 4
 // and 5), OpenLLMetry's `gen_ai.prompt.N.*` attributes from before its 0.5 conventions, and Langfuse's
-// `langfuse.observation.*` attributes, and the raw requests and responses the capture package sends. A span
+// `langfuse.observation.*` attributes, Braintrust's logged spans (`braintrust.*`, which an import builds), and the raw requests and responses the capture package sends. A span
 // that already names its GenAI operation is left as it is.
 // Each conversion moves what it reads into the conventions' attributes and leaves every other
 // attribute in place, so nothing the application sent is lost.
@@ -15,6 +15,7 @@ export function convertDialect(name: string, attributes: Attributes): void {
   if (typeof attributes["openmerit.capture.api"] === "string") captured(attributes);
   else if (typeof attributes["ai.operationId"] === "string") aiSdk(attributes);
   else if (typeof attributes["langfuse.observation.type"] === "string") langfuse(name, attributes);
+  else if (typeof attributes["braintrust.span.type"] === "string") braintrust(name, attributes);
   // OpenLLMetry names its request type; a span of another type, such as an embedding or a rerank, is not a call to convert.
   else if (own(attributes, "llm.request.type") ? attributes["llm.request.type"] === "chat" || attributes["llm.request.type"] === "completion" : Object.keys(attributes).some(key => PROMPT.test(key) || COMPLETION.test(key))) openLlmetry(attributes);
 }
@@ -421,11 +422,7 @@ function captured(attributes: Attributes) {
   requestParameters(attributes, settings);
   if (api === "openai.chat.completions") {
     setConversation(attributes, messages);
-    if (Array.isArray(tools)) attributes["gen_ai.tool.definitions"] ??= tools.map(item => {
-      const tool = record(item) ?? {}, fn = record(tool.function);
-      // A function may leave parameters out, which OpenAI reads as taking none.
-      return fn ? { type: "function", name: text(fn.name) ?? "", description: text(fn.description), parameters: record(fn.parameters) ?? { type: "object", properties: {} } } satisfies ToolDefinition : { ...tool, type: text(tool.type) ?? "function", name: text(tool.name) ?? "" };
-    });
+    if (Array.isArray(tools)) attributes["gen_ai.tool.definitions"] ??= toolDefinitions(tools);
     const choices = Array.isArray(response?.choices) ? response.choices.map(record).filter(item => item !== null) : [];
     const output = choices.flatMap(choice => { const said = message(choice.message); const reason = finish(choice.finish_reason); return said ? [{ ...said, ...(reason ? { finish_reason: reason } : {}) }] : []; });
     if (output.length) attributes["gen_ai.output.messages"] ??= output;
@@ -448,12 +445,7 @@ function captured(attributes: Attributes) {
   if (instructions.length) attributes["gen_ai.system_instructions"] ??= instructions;
   const input = Array.isArray(messages) ? messages.map(message) : [];
   if (input.length && input.every(item => item !== null)) attributes["gen_ai.input.messages"] ??= input;
-  if (Array.isArray(tools)) attributes["gen_ai.tool.definitions"] ??= tools.map(item => {
-    const tool = record(item) ?? {};
-    // A server tool, such as web search, is the provider's to run: its type names it.
-    if (tool.input_schema === undefined && typeof tool.type === "string" && tool.type !== "custom") return { ...tool, type: tool.type, name: text(tool.name) ?? "" };
-    return { type: "function", name: text(tool.name) ?? "", description: text(tool.description), parameters: record(tool.input_schema) } satisfies ToolDefinition;
-  });
+  if (Array.isArray(tools)) attributes["gen_ai.tool.definitions"] ??= toolDefinitions(tools);
   const answer = response ? message({ role: "assistant", content: response.content }) : null;
   const reason = finish(response?.stop_reason);
   if (answer) attributes["gen_ai.output.messages"] ??= [{ ...answer, ...(reason ? { finish_reason: reason } : {}) }];
@@ -467,4 +459,76 @@ function captured(attributes: Attributes) {
     if (read !== undefined) attributes["gen_ai.usage.cache_read.input_tokens"] ??= read;
     if (written !== undefined) attributes["gen_ai.usage.cache_write.input_tokens"] ??= written;
   }
+}
+
+/**
+ * Tools as OpenAI's requests ({ type: "function", function }) or Anthropic's ({ name, input_schema })
+ * offer them. Any other tool, such as Anthropic's or OpenAI's web search, is the provider's to run, and
+ * keeps its fields with its type.
+ */
+function toolDefinitions(tools: unknown[]): ToolDefinition[] {
+  return tools.map(item => {
+    const tool = record(item) ?? {}, fn = record(tool.function);
+    // A function may leave parameters out, which OpenAI reads as taking none.
+    if (fn) return { type: "function", name: text(fn.name) ?? "", description: text(fn.description), parameters: record(fn.parameters) ?? { type: "object", properties: {} } } satisfies ToolDefinition;
+    // Anthropic's own tools have input_schema, or type "custom"; OpenAI's custom tools keep theirs under `custom`.
+    if (tool.input_schema !== undefined || (tool.type === "custom" && tool.custom === undefined)) return { type: "function", name: text(tool.name) ?? "", description: text(tool.description), parameters: record(tool.input_schema) } satisfies ToolDefinition;
+    return { ...tool, type: text(tool.type) ?? "function", name: text(tool.name) ?? "" };
+  });
+}
+
+// Braintrust: a logged span's type, its input and output (JSON of the shape its SDK's wrapper records),
+// its metadata (the request's settings and tools beside the application's own fields) and its metrics
+// (tokens, cost and times). The OpenAI wrapper records the messages as input and the choices as output;
+// the Anthropic wrapper puts the system prompt first among the messages and records the answer as
+// { role, content }. An input that is not a list of messages gets none, so a replay refuses it.
+/** The settings Braintrust's wrappers copy from a request into metadata, which are not the application's. */
+export const BRAINTRUST_REQUEST = new Set([
+  "model", "provider", "tools", "tool_choice", "temperature", "top_p", "top_k", "max_tokens", "max_completion_tokens", "max_output_tokens", "stop", "stop_sequences", "seed", "n",
+  "frequency_penalty", "presence_penalty", "response_format", "reasoning_effort", "stream", "stream_options", "parallel_tool_calls", "output_config", "thinking", "stop_reason", "stop_sequence",
+  "service_tier", "requested_service_tier", "served_service_tier", "user", "metadata",
+]);
+const BRAINTRUST_PROVIDERS: Record<string, string> = { openai: "openai", anthropic: "anthropic", google: "gcp.gemini", gemini: "gcp.gemini", bedrock: "aws.bedrock", mistral: "mistral_ai", groq: "groq", xai: "x_ai" };
+
+function braintrust(name: string, attributes: Attributes) {
+  const type = take(attributes, "braintrust.span.type"), input = parsed(attributes["braintrust.input"]), output = parsed(attributes["braintrust.output"]);
+  const metadata = record(parsed(attributes["braintrust.metadata"])) ?? {}, metrics = record(parsed(take(attributes, "braintrust.metrics"))) ?? {};
+  if (type === "tool") {
+    attributes["gen_ai.operation.name"] = "execute_tool";
+    attributes["gen_ai.tool.name"] = name;
+    // A traced function records its arguments as a list, one per parameter; a tool takes one.
+    attributes["gen_ai.tool.call.arguments"] = Array.isArray(input) && input.length === 1 ? input[0] : input;
+    attributes["gen_ai.tool.call.result"] = output;
+    delete attributes["braintrust.input"]; delete attributes["braintrust.output"];
+    return;
+  }
+  if (type !== "llm") return;
+  attributes["gen_ai.operation.name"] = "chat";
+  if (typeof metadata.model === "string") attributes["gen_ai.request.model"] ??= metadata.model;
+  const provider = text(metadata.provider);
+  if (provider) attributes["gen_ai.provider.name"] ??= Object.hasOwn(BRAINTRUST_PROVIDERS, provider) ? BRAINTRUST_PROVIDERS[provider]! : provider;
+  const settings = Object.fromEntries(Object.entries(metadata).filter(([key]) => BRAINTRUST_REQUEST.has(key) && key !== "model" && key !== "provider" && key !== "tools" && key !== "metadata" && key !== "user"));
+  requestParameters(attributes, settings);
+  const config = record(metadata.output_config), format = record(config?.format);
+  if (format?.type === "json_schema" && record(format.schema)) { attributes["gen_ai.output.type"] ??= "json"; attributes["openmerit.output.schema"] ??= record(format.schema); }
+  if (Array.isArray(metadata.tools)) attributes["gen_ai.tool.definitions"] ??= toolDefinitions(metadata.tools);
+  if (setConversation(attributes, input)) delete attributes["braintrust.input"];
+  // The OpenAI wrapper's output is the list of choices; the Anthropic wrapper's, and others', one message or the answer's text.
+  const choices = Array.isArray(output) && output.every(item => record(item)?.message) ? output.map(item => record(item)!) : null;
+  const answers: OutputMessage[] = choices
+    ? choices.flatMap(choice => { const said = message(choice.message); const reason = finish(choice.finish_reason); return said ? [{ ...said, ...(reason ? { finish_reason: reason } : {}) }] : []; })
+    : record(output)?.role ? [message(output)].filter((item): item is ChatMessage => !!item).map(item => { const reason = finish(metadata.stop_reason); return { ...item, ...(reason ? { finish_reason: reason } : {}) }; })
+      : typeof output === "string" && output ? [{ role: "assistant", parts: [{ type: "text", content: output }] }] : [];
+  if (answers.length) {
+    attributes["gen_ai.output.messages"] ??= answers;
+    delete attributes["braintrust.output"];
+    const reasons = answers.map(item => item.finish_reason).filter((item): item is string => !!item);
+    if (reasons.length) attributes["gen_ai.response.finish_reasons"] ??= reasons;
+  }
+  // Braintrust's prompt_tokens count every input token, cached ones included, as the conventions do.
+  for (const [from, to] of [["prompt_tokens", "input_tokens"], ["completion_tokens", "output_tokens"], ["prompt_cached_tokens", "cache_read.input_tokens"], ["prompt_cache_creation_tokens", "cache_write.input_tokens"], ["completion_reasoning_tokens", "reasoning.output_tokens"]] as const) {
+    if (number(metrics[from]) !== undefined) attributes[`gen_ai.usage.${to}`] ??= number(metrics[from]);
+  }
+  if (number(metrics.estimated_cost) !== undefined) attributes["openmerit.cost.usd"] ??= number(metrics.estimated_cost);
+  if (attributes["braintrust.error"] !== undefined && attributes["braintrust.error"] !== null) attributes["error.type"] ??= "_OTHER";
 }
