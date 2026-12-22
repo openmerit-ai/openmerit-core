@@ -91,6 +91,111 @@ test("usage, cost, settings and tool executions convert too, and the attributes 
     [undefined, { questions: { needs_review: "Does this claim need review?" }, state: { amount: 120 } }, "_OTHER"]);
 });
 
+// Real OpenInference exports from small apps run against gpt-4o-mini through OpenRouter: an Agno agent
+// (openinference-instrumentation-agno 1.2), a LangGraph tool loop (openinference-instrumentation-langchain
+// 0.1) and DSPy's Predict and ReAct (openinference-instrumentation-dspy 0.1), each asked about order 42
+// with an order_status tool, the task in using_attributes(metadata=...).
+test("OpenInference's calls from Agno, LangGraph and DSPy replay as they were made", () => {
+  const recorded = (app: string) => storedSpans(readOtlp(readFileSync(new URL(`../../test/fixtures/otlp/openinference-${app}.pb`, import.meta.url)), "application/x-protobuf"));
+  const byStart = (spans: StoredSpan[]) => [...spans].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  const tools = [["order_status", "Look up the shipping status of an order by its ID."]], system = "You answer customer questions about orders in one short sentence.";
+  const loop = (answer: string) => [
+    { system, turns: [["user", "Where is order 42?"]], tools, production: { text: "", toolCalls: [["order_status", { order_id: "42" }]] } },
+    { system, turns: [["user", "Where is order 42?"], ["assistant", ["order_status", { order_id: "42" }]], ["tool", "Order 42 shipped on Monday and arrives Thursday."]], tools, production: { text: answer, toolCalls: [] } },
+  ];
+  const facts = (call: StoredCall) => ["gen_ai.request.model", "gen_ai.provider.name", "openmerit.task", "user.id", "gen_ai.conversation.id", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"].map(key => attribute(call, key));
+  const leftovers = (call: StoredCall) => Object.keys(call.attributes).filter(key => /^(llm\.(input_messages|output_messages|tools|model_name|token_count\.(prompt|completion)$)|input\.value|output\.value|openinference\.)/.test(key));
+
+  const agno = recorded("agno");
+  assert.equal(agno.ignored, 1, "the agent's run, which is not a model call");
+  assert.deepEqual(calls(byStart(agno.spans)).map(replayed), loop("Order 42 shipped on Monday and will arrive on Thursday."));
+  assert.deepEqual(calls(byStart(agno.spans)).map(facts), [["openai/gpt-4o-mini", "openai", "support/answer", "user-7", "conv-1", 67, 15], ["openai/gpt-4o-mini", "openai", "support/answer", "user-7", "conv-1", 100, 13]]);
+  assert.deepEqual(calls(agno.spans).map(call => attribute(call, "openmerit.cost.usd")).sort(), [0.00001905, 0.0000228]);
+  assert.deepEqual(calls(agno.spans).flatMap(leftovers), [], "converted attributes are not kept twice");
+
+  const graph = recorded("langgraph");
+  assert.equal(graph.ignored, 6, "LangGraph's graph, node and routing spans also record the conversation, but are not model calls");
+  const graphCalls = calls(byStart(graph.spans));
+  assert.deepEqual(graphCalls.map(replayed), loop("Order 42 shipped on Monday and is expected to arrive on Thursday."));
+  assert.deepEqual(graphCalls.map(call => [...facts(call).slice(2, 5), attribute(call, "gen_ai.request.temperature"), attribute(call, "gen_ai.request.max_tokens"), attribute(call, "gen_ai.response.finish_reasons")]),
+    [["support/answer", "user-7", "conv-2", 0.2, 200, ["tool_call"]], ["support/answer", "user-7", "conv-2", 0.2, 200, ["stop"]]]);
+  assert.equal((JSON.parse(attribute(graphCalls[0], "metadata") as string) as Record<string, unknown>).langgraph_node, "agent", "the rest of the metadata is kept, without the task");
+  assert.deepEqual(graphCalls.flatMap(leftovers), []);
+
+  const dspy = byStart(recorded("dspy").spans);
+  const [classify, firstTurn, laterTurn] = calls(dspy);
+  assert.deepEqual([facts(classify!), facts(firstTurn!).slice(1, 3)], [["openai/gpt-4o-mini", "openrouter", "support/classify", "user-7", undefined, 165, 17], ["openrouter", "support/answer"]]);
+  const sent = (call: StoredCall) => { const request = replayed(call) as Exclude<ReturnType<typeof replayed>, string>; return [request.system?.split("\n")[0], request.turns.map(turn => turn[0]), String(request.turns[0]![1]).split("\n")[0], request.tools, request.production]; };
+  assert.deepEqual(sent(classify!), ["Your input fields are:", ["user"], "<ticket>", undefined, { text: "<category>\nOrder Inquiry\n</category>\n\n<urgent>\nTrue\n</urgent>", toolCalls: [] }]);
+  assert.deepEqual(sent(firstTurn!).slice(0, 4), ["Your input fields are:", ["user"], "<question>", undefined], "ReAct's first turn names its tools in the prompt, not as definitions");
+  // DSPy describes its tools in the prompt and sends no definitions, yet passes earlier turns' tool calls as messages.
+  assert.equal(replayed(laterTurn!), "It calls order_status, which its recorded tools do not list.");
+  assert.deepEqual(dspy.filter(span => span.attributes["gen_ai.operation.name"] === "execute_tool").map(span => [attribute(span, "gen_ai.tool.name"), attribute(span, "gen_ai.tool.call.arguments"), attribute(span, "gen_ai.tool.call.result")]),
+    [["order_status", { order_id: "42" }, "Order 42 shipped on Monday and arrives Thursday."], ["submit", { answer: "Order 42 shipped on Monday and will arrive on Thursday." }, { answer: "Order 42 shipped on Monday and will arrive on Thursday." }]],
+    "DSPy's span names a tool by its __call__ and its arguments as { kwargs }");
+});
+
+test("OpenInference's multimodal contents, structured output and settings convert", () => {
+  const [call] = storedSpans(export_("ChatAnthropic", {
+    "openinference.span.kind": "LLM", "llm.model_name": "claude-sonnet-5", "llm.provider": "anthropic",
+    "llm.input_messages.0.message.role": "user",
+    "llm.input_messages.0.message.contents.0.message_content.type": "text", "llm.input_messages.0.message.contents.0.message_content.text": "What is on this receipt?",
+    "llm.input_messages.0.message.contents.1.message_content.type": "image", "llm.input_messages.0.message.contents.1.message_content.image.image.url": "data:image/png;base64,iVBORw0=",
+    "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": "{\"total\":12}",
+    "llm.invocation_parameters": JSON.stringify({ model: "claude-sonnet-5", max_tokens: 300, response_format: { type: "json_schema", json_schema: { name: "receipt", schema: { type: "object" } } }, logit_bias: { 1: 2 } }),
+  })).spans;
+  assert.deepEqual(["gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.request.max_tokens", "gen_ai.output.type", "openmerit.output.schema", "llm.invocation_parameters"].map(key => attribute(call, key)), [
+    [{ role: "user", parts: [{ type: "text", content: "What is on this receipt?" }, { type: "blob", modality: "image", mime_type: "image/png", content: "iVBORw0=" }] }],
+    [{ role: "assistant", parts: [{ type: "text", content: "{\"total\":12}" }] }], 300, "json", { type: "object" }, JSON.stringify({ logit_bias: { 1: 2 } }),
+  ]);
+  assert.deepEqual([attribute(call, "gen_ai.request.model"), attribute(call, "gen_ai.response.model")], ["claude-sonnet-5", "claude-sonnet-5"]);
+  const { spans, ignored } = storedSpans(export_("retrieve", { "openinference.span.kind": "RETRIEVER", "input.value": "order 42" }));
+  assert.deepEqual([spans.length, ignored], [0, 1], "a retrieval is not a call");
+
+  const llm = (attributes: Record<string, string>) => storedSpans(export_("llm", { "openinference.span.kind": "LLM", "llm.model_name": "gpt-4o-mini-2024-07-18", "llm.provider": "openai", ...attributes })).spans[0];
+  const asked = { "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": "Hi" };
+  // A field named __proto__ is data: converting it must not change every object in the server.
+  llm({ ...asked, "llm.input_messages.0.message.__proto__.polluted": "yes", "llm.output_messages.0.message.__proto__.polluted": "yes" });
+  assert.equal((({}) as Record<string, unknown>).polluted, undefined);
+
+  const reasoned = llm({ ...asked, "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.contents.0.message_content.type": "reasoning", "llm.output_messages.0.message.contents.0.message_content.text": "They said hi.",
+    "llm.output_messages.0.message.contents.1.message_content.type": "text", "llm.output_messages.0.message.contents.1.message_content.text": "Hello!" });
+  assert.deepEqual(attribute(reasoned, "gen_ai.output.messages"), [{ role: "assistant", parts: [{ type: "reasoning", content: "They said hi." }, { type: "text", content: "Hello!" }] }], "reasoning is not shown as the answer's text");
+  // Parts this does not convert, and a gap in a list, leave the messages unconverted, so a replay refuses the call rather than send it without them.
+  for (const [what, extra] of [
+    ["audio", { "llm.input_messages.1.message.role": "user", "llm.input_messages.1.message.contents.0.message_content.type": "audio", "llm.input_messages.1.message.contents.0.message_content.audio.audio.url": "https://example.com/a.wav" }],
+    ["a tool call among the contents", { "llm.input_messages.1.message.role": "assistant", "llm.input_messages.1.message.contents.0.message_content.type": "tool_use" }],
+    ["a gap in the contents", { "llm.input_messages.1.message.role": "user", "llm.input_messages.1.message.contents.1.message_content.type": "text", "llm.input_messages.1.message.contents.1.message_content.text": "x" }],
+    ["a gap between messages", { "llm.input_messages.2.message.role": "user", "llm.input_messages.2.message.content": "x" }],
+    ["an index no message reaches", { "llm.input_messages.4294967294.message.role": "user" }],
+    ["an index written as 01", { "llm.input_messages.01.message.role": "user", "llm.input_messages.01.message.content": "x" }],
+    ["a value under a value", { "llm.input_messages.0.message.content.x": "y" }],
+  ] as const) {
+    const refused = llm({ ...asked, ...extra });
+    assert.deepEqual([attribute(refused, "gen_ai.input.messages"), attribute(refused, "llm.input_messages.0.message.content")], [undefined, "Hi"], what);
+    assert.equal(typeof replayed(refused as StoredCall), "string", what);
+  }
+
+  const legacy = llm({ ...asked, "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.function_call_name": "lookup_order", "llm.output_messages.0.message.function_call_arguments_json": "{\"id\":\"42\"}" });
+  assert.deepEqual(attribute(legacy, "gen_ai.output.messages"), [{ role: "assistant", parts: [{ type: "tool_call", name: "lookup_order", arguments: { id: "42" } }] }], "a legacy function call is the answer");
+  // llm.model_name is the model that answered; the request names the one asked for.
+  const dated = llm({ ...asked, "llm.invocation_parameters": JSON.stringify({ model: "gpt-4o-mini" }), "llm.tools.0.tool.name": "lookup_order", "llm.tools.0.tool.description": "Looks an order up",
+    "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": "Hello" });
+  assert.deepEqual([attribute(dated, "gen_ai.request.model"), attribute(dated, "gen_ai.response.model")], ["gpt-4o-mini", "gpt-4o-mini-2024-07-18"]);
+  assert.equal(replayed(dated as StoredCall), "It recorded lookup_order without parameters, so a replay cannot offer what production offered.", "a tool recorded by name alone is not left out of the replay");
+
+  // The request's own tools win over ones recorded by name alone, and a schema that is not JSON still names a tool, so a replay refuses rather than offer none.
+  const answered = { ...asked, "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": "Hello" };
+  const listed = llm({ ...answered, "llm.tools.0.tool.name": "lookup_order", "llm.invocation_parameters": JSON.stringify({ model: "gpt-4o-mini", tools: [{ type: "function", function: { name: "lookup_order", description: "Looks an order up", parameters: { type: "object" } } }] }) });
+  assert.deepEqual((replayed(listed as StoredCall) as { tools: unknown }).tools, [["lookup_order", "Looks an order up"]]);
+  assert.equal(typeof replayed(llm({ ...answered, "llm.tools.0.tool.json_schema": "{'type': 'function'}" }) as StoredCall), "string");
+
+  const tool = (attributes: Record<string, string>) => storedSpans(export_("lookup_order", { "openinference.span.kind": "TOOL", "tool.name": "lookup_order", ...attributes })).spans[0];
+  assert.deepEqual(["gen_ai.tool.call.arguments", "gen_ai.tool.call.result", "gen_ai.tool.call.id", "tool.parameters"].map(key => attribute(tool({ "input.value": "42", "output.value": "true", "tool.id": "call_1", "tool.parameters": "{\"type\":\"object\"}" }), key)),
+    ["42", "true", "call_1", "{\"type\":\"object\"}"], "values are text unless their MIME type is JSON, and a tool's schema is kept");
+});
+
 test("a call a replay cannot send as production did is refused with the reason", () => {
   const object = calls(read("AI SDK 5").spans)[2]!;
   assert.match(String(replayed(object)), /asked for json output without a recorded schema/, "generateObject records its answer but not its schema");
