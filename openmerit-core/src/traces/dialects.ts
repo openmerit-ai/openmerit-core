@@ -1,7 +1,8 @@
 // Spans from instrumentations that predate the GenAI conventions, converted to them on arrival: the
 // Vercel AI SDK's legacy `ai.*` spans (its LegacyOpenTelemetry, and experimental_telemetry in AI SDK 4
 // and 5), OpenLLMetry's `gen_ai.prompt.N.*` attributes from before its 0.5 conventions, and Langfuse's
-// `langfuse.observation.*` attributes, Braintrust's logged spans (`braintrust.*`, which an import builds), and the raw requests and responses the capture package sends. A span
+// `langfuse.observation.*` attributes, Braintrust's logged spans (`braintrust.*`, which an import builds), OpenInference's
+// `llm.*` and `tool.*` attributes, and the raw requests and responses the capture package sends. A span
 // that already names its GenAI operation is left as it is.
 // Each conversion moves what it reads into the conventions' attributes and leaves every other
 // attribute in place, so nothing the application sent is lost.
@@ -16,6 +17,7 @@ export function convertDialect(name: string, attributes: Attributes): void {
   else if (typeof attributes["ai.operationId"] === "string") aiSdk(attributes);
   else if (typeof attributes["langfuse.observation.type"] === "string") langfuse(name, attributes);
   else if (typeof attributes["braintrust.span.type"] === "string") braintrust(name, attributes);
+  else if (typeof attributes["openinference.span.kind"] === "string") openInference(name, attributes);
   // OpenLLMetry names its request type; a span of another type, such as an embedding or a rerank, is not a call to convert.
   else if (own(attributes, "llm.request.type") ? attributes["llm.request.type"] === "chat" || attributes["llm.request.type"] === "completion" : Object.keys(attributes).some(key => PROMPT.test(key) || COMPLETION.test(key))) openLlmetry(attributes);
 }
@@ -531,4 +533,148 @@ function braintrust(name: string, attributes: Attributes) {
   }
   if (number(metrics.estimated_cost) !== undefined) attributes["openmerit.cost.usd"] ??= number(metrics.estimated_cost);
   if (attributes["braintrust.error"] !== undefined && attributes["braintrust.error"] !== null) attributes["error.type"] ??= "_OTHER";
+}
+
+// OpenInference (Arize's conventions, which its instrumentations for Agno, DSPy, LangChain and LangGraph,
+// LlamaIndex, CrewAI and others emit): a span's kind says what it is, and its messages, tools and
+// tool calls are flattened into indexed attributes such as
+// llm.input_messages.1.message.tool_calls.0.tool_call.function.name. Only LLM spans are model calls;
+// LangGraph also records the conversation on its CHAIN and AGENT spans, which are not.
+const OPENINFERENCE_PROVIDERS: Record<string, string> = {
+  // OpenInference's "google" is Vertex AI; its "vertexai" and "amazon" come from llm.system.
+  google: "gcp.vertex_ai", vertexai: "gcp.vertex_ai", aws: "aws.bedrock", amazon: "aws.bedrock", bedrock: "aws.bedrock", azure: "azure.ai.openai", mistralai: "mistral_ai", xai: "x_ai",
+  together: "together_ai", fireworks: "fireworks_ai",
+};
+
+/**
+ * The attributes under `prefix.` as one nested value, numeric segments as list indexes, and the keys they
+ * came from. `complete` is false when a key conflicts with another, such as a field under a list, an index
+ * under an object or a value under a value, indexes past any message, or leaves a gap in the list: the
+ * caller then converts nothing, so a replay refuses the call rather than send part of it.
+ */
+function nested(attributes: Attributes, prefix: string): { value: unknown[]; keys: string[]; complete: boolean } {
+  const root: unknown[] = [], keys: string[] = [];
+  const numeric = (segment: string) => /^(0|[1-9]\d*)$/.test(segment);
+  let complete = true;
+  for (const key of Object.keys(attributes)) {
+    if (!key.startsWith(`${prefix}.`)) continue;
+    const path = key.slice(prefix.length + 1).split(".");
+    if (!numeric(path[0]!) || path.some(segment => numeric(segment) && Number(segment) > MAX_INDEX)) { complete = false; continue; }
+    let container: Attributes | unknown[] = root, placed = false;
+    for (const [index, segment] of path.entries()) {
+      if (Array.isArray(container) !== numeric(segment)) break;
+      // Only the container's own fields are read, so a segment such as __proto__ is a field like any other.
+      const current: unknown = Object.hasOwn(container, segment) ? (container as Attributes)[segment] : undefined;
+      if (index === path.length - 1) {
+        if (current !== undefined) break;
+        put(container as Attributes, segment, attributes[key]);
+        placed = true;
+        break;
+      }
+      const next = current === undefined ? (numeric(path[index + 1]!) ? [] : {}) : current;
+      if (!next || typeof next !== "object") break;
+      if (current === undefined) put(container as Attributes, segment, next);
+      container = next as Attributes | unknown[];
+    }
+    if (placed) keys.push(key); else complete = false;
+  }
+  return { value: root, keys, complete: complete && Array.from(root).every(item => item !== undefined) };
+}
+
+/**
+ * An OpenInference message ({ message: { role, content or contents, tool_calls, tool_call_id } }) in
+ * OpenAI's shape, which message() reads; null when it holds a part this does not convert, such as audio,
+ * a document or a tool call among its contents, or a gap in its lists, so the span keeps its attributes
+ * as they came and a replay refuses it rather than send something else.
+ */
+function openInferenceMessage(value: unknown): Attributes | null {
+  const item = record(record(value)?.message) ?? {};
+  // Array.from reads a gap in a sparse list as undefined, which converts to no part.
+  const list = (field: unknown) => (Array.isArray(field) ? Array.from(field as unknown[]) : undefined);
+  const contents = list(item.contents)?.map(entry => {
+    const part = record(record(entry)?.message_content);
+    if (part?.type === "text" && typeof part.text === "string") return { type: "text", text: part.text };
+    if (part?.type === "reasoning" && typeof part.text === "string") return { type: "reasoning", text: part.text };
+    const url = text(record(record(part?.image)?.image)?.url);
+    return part?.type === "image" && url ? { type: "image_url", image_url: { url } } : null;
+  });
+  const calls = list(item.tool_calls)?.map(entry => {
+    const call = record(record(entry)?.tool_call), fn = record(call?.function);
+    return fn && typeof fn.name === "string" ? { id: call!.id, function: { name: fn.name, arguments: fn.arguments } } : null;
+  });
+  if ([...contents ?? [], ...calls ?? []].some(part => !part)) return null;
+  const legacy = typeof item.function_call_name === "string" ? { function_call: { name: item.function_call_name, arguments: item.function_call_arguments_json } } : {};
+  return { ...item, content: item.content ?? contents, ...(calls ? { tool_calls: calls } : {}), ...legacy };
+}
+
+function openInference(name: string, attributes: Attributes) {
+  const kind = attributes["openinference.span.kind"];
+  if (kind !== "LLM" && kind !== "TOOL") return;
+  delete attributes["openinference.span.kind"];
+  move(attributes, "session.id", "gen_ai.conversation.id");
+  // The application's metadata (using_metadata, or LangChain's run metadata) can carry the task.
+  const metadata = record(parsed(attributes.metadata));
+  if (metadata && typeof metadata["openmerit.task"] === "string") {
+    attributes["openmerit.task"] ??= metadata["openmerit.task"];
+    delete metadata["openmerit.task"];
+    if (Object.keys(metadata).length) attributes.metadata = JSON.stringify(metadata); else delete attributes.metadata;
+  }
+  if (kind === "TOOL") {
+    attributes["gen_ai.operation.name"] = "execute_tool";
+    // DSPy names a tool's span after the method it calls, such as order_status.__call__.
+    attributes["gen_ai.tool.name"] = text(take(attributes, "tool.name")) ?? name.replace(/\.__call__$/, "");
+    move(attributes, "tool.description", "gen_ai.tool.description");
+    move(attributes, "tool_call.id", "gen_ai.tool.call.id");
+    move(attributes, "tool.id", "gen_ai.tool.call.id");
+    // A value is JSON only when its MIME type says so; the default is text. DSPy records a tool's arguments
+    // as { kwargs }; LangChain records its result as the ToolMessage it made.
+    const read = (side: "input" | "output") => { const value = take(attributes, `${side}.value`); return take(attributes, `${side}.mime_type`) === "application/json" ? parsed(value) : value; };
+    const raw = attributes["input.value"], input = read("input"), args = record(input), output = read("output"), message = record(output);
+    const keyword = args && Object.keys(args).every(key => key === "kwargs" || (key === "args" && Array.isArray(args.args) && !args.args.length)) ? record(args.kwargs) : null;
+    if (input !== undefined) attributes["gen_ai.tool.call.arguments"] = keyword ?? input;
+    if (output !== undefined) attributes["gen_ai.tool.call.result"] = message?.type === "tool" && record(message.data) ? record(message.data)!.content : output;
+    // Agno records the call's arguments as tool.parameters too, where OpenInference keeps the tool's schema.
+    if (raw !== undefined && attributes["tool.parameters"] === raw) delete attributes["tool.parameters"];
+    return;
+  }
+  // A completion's prompt is recorded as llm.prompts.N.prompt.text, which this does not convert; a replay refuses it.
+  attributes["gen_ai.operation.name"] = Object.keys(attributes).some(key => key.startsWith("llm.prompts.")) && !Object.keys(attributes).some(key => key.startsWith("llm.input_messages.")) ? "text_completion" : "chat";
+  // llm.model_name is the model that answered when the response names it; the request's own is in its parameters.
+  const parameters = record(parsed(attributes["llm.invocation_parameters"]));
+  const requested = text(parameters?.model) ?? text(parameters?.model_name);
+  if (requested) { attributes["gen_ai.request.model"] ??= requested; move(attributes, "llm.model_name", "gen_ai.response.model"); }
+  else move(attributes, "llm.model_name", "gen_ai.request.model");
+  const provider = text(attributes["llm.provider"]) ?? text(attributes["llm.system"]);
+  if (provider && !own(attributes, "gen_ai.provider.name")) { const key = provider.toLowerCase(); attributes["gen_ai.provider.name"] = Object.hasOwn(OPENINFERENCE_PROVIDERS, key) ? OPENINFERENCE_PROVIDERS[key]! : key; }
+  delete attributes["llm.provider"]; delete attributes["llm.system"];
+  const input = nested(attributes, "llm.input_messages");
+  if (input.complete && setConversation(attributes, input.value.map(openInferenceMessage))) { remove(attributes, input.keys); delete attributes["input.value"]; delete attributes["input.mime_type"]; }
+  const tools = nested(attributes, "llm.tools");
+  // The request's own list of tools, when its parameters hold one, is the one it sent. A tool recorded by
+  // name alone, or a schema that is not JSON, gets no parameters, so a replay refuses to offer it without them.
+  if (Array.isArray(parameters?.tools)) attributes["gen_ai.tool.definitions"] ??= toolDefinitions(parameters.tools);
+  if (tools.keys.length || !tools.complete) {
+    const unread = (tool: Attributes | null): ToolDefinition => ({ type: "function", name: text(tool?.name) ?? "", description: text(tool?.description), parameters: null });
+    const definitions = tools.complete ? tools.value.map(item => { const tool = record(record(item)?.tool), schema = record(parsed(tool?.json_schema)); return schema ? toolDefinitions([schema])[0]! : unread(tool); }) : [unread(null)];
+    attributes["gen_ai.tool.definitions"] ??= definitions;
+    if (tools.complete) remove(attributes, tools.keys);
+  }
+  const output = nested(attributes, "llm.output_messages");
+  const reason = finish(take(attributes, "llm.finish_reason"));
+  const answers = output.complete ? output.value.map(item => { const converted = openInferenceMessage(item); return converted ? message({ role: "assistant", ...converted }) : null; }) : [null];
+  if (answers.length && answers.every(item => item) && !own(attributes, "gen_ai.output.messages")) {
+    attributes["gen_ai.output.messages"] = (answers as ChatMessage[]).map(item => ({ ...item, ...(reason ? { finish_reason: reason } : {}) }) satisfies OutputMessage);
+    remove(attributes, output.keys); delete attributes["output.value"]; delete attributes["output.mime_type"];
+  }
+  if (reason) attributes["gen_ai.response.finish_reasons"] ??= [reason];
+  // OpenInference's prompt count includes cached tokens, as the conventions' input count does.
+  for (const [from, to] of [["prompt", "input_tokens"], ["completion", "output_tokens"], ["prompt_details.cache_read", "cache_read.input_tokens"], ["prompt_details.cache_write", "cache_write.input_tokens"], ["completion_details.reasoning", "reasoning.output_tokens"]] as const) {
+    move(attributes, `llm.token_count.${from}`, `gen_ai.usage.${to}`, number);
+  }
+  move(attributes, "llm.cost.total", "openmerit.cost.usd", number);
+  if (parameters) {
+    const { model: _model, model_name: _name, tools: _tools, ...settings } = parameters;
+    const left = requestParameters(attributes, settings);
+    if (Object.keys(left).length) attributes["llm.invocation_parameters"] = JSON.stringify(left); else delete attributes["llm.invocation_parameters"];
+  }
 }
