@@ -151,6 +151,12 @@ test("content the recordings did not hold converts: images, Anthropic's blocks, 
     "openmerit.raw.response": JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "now", arguments: "{}" } }] }, finish_reason: "tool_calls" }] }),
   })).spans;
   assert.deepEqual([attribute(noParameters, "gen_ai.provider.name"), (replayed(noParameters as StoredCall) as { tools: unknown }).tools], ["openai", [["now", ""]]]);
+  // Tools the provider runs, and OpenAI's custom tools, keep their own fields; Anthropic's custom tools are functions.
+  const tools = (api: string, list: unknown[]) => attribute(storedSpans(export_("chat", { "openmerit.capture.api": api, "openmerit.raw.request": JSON.stringify({ model: "m", messages: [{ role: "user", content: "Hi" }], tools: list }) })).spans[0], "gen_ai.tool.definitions");
+  const custom = { type: "custom", custom: { name: "sql", description: "Runs SQL", format: { type: "grammar" } } };
+  assert.deepEqual(tools("openai.chat.completions", [custom]), [{ ...custom, name: "" }]);
+  assert.deepEqual(tools("anthropic.messages", [{ type: "custom", name: "route", input_schema: { type: "object" } }, { type: "web_search_20250305", name: "web_search" }]),
+    [{ type: "function", name: "route", description: null, parameters: { type: "object" } }, { type: "web_search_20250305", name: "web_search" }]);
 
   const [current] = storedSpans(export_("chat gpt-5", { "gen_ai.operation.name": "chat", "gen_ai.provider.name": "openai", "gen_ai.request.model": "gpt-5", "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Hi" })).spans;
   assert.deepEqual([attribute(current, "gen_ai.output.messages"), attribute(current, "ai.response.text")], [undefined, "Hi"]);

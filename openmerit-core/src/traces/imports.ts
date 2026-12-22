@@ -3,7 +3,7 @@
 // and feedback keeps its source's ID, so reading it again replaces it. Imported calls carry no
 // OpenMerit task: a project's rules give each one its call site's `agent/task` from what the source
 // recorded about it, and a call no rule matches is kept without one.
-import { convertDialect } from "./dialects.ts";
+import { BRAINTRUST_REQUEST, convertDialect } from "./dialects.ts";
 import { GENAI_CONVENTIONS, type CallAttributes, type Feedback, type StoredSpan, type ToolExecutionAttributes } from "./types.ts";
 
 /**
@@ -13,13 +13,13 @@ import { GENAI_CONVENTIONS, type CallAttributes, type Feedback, type StoredSpan,
 export interface TaskRule {
   /** The task, as the inventory names it: `agent/task`. */
   task: string;
-  /** The call's own name in the source, such as a Langfuse generation's name. */
+  /** The call's own name in the source, such as a Langfuse generation's or a Braintrust span's name. */
   name?: string;
-  /** The name of the trace the call is in. */
+  /** The name of the trace the call is in: in Braintrust, its root span's. */
   traceName?: string;
-  /** A tag the call's trace has. */
+  /** A tag the call's trace has: in Braintrust, its root span or the call's own span. */
   tag?: string;
-  /** Metadata the call has, by key and value. */
+  /** Metadata the call has, by key and value: in Braintrust, the call's own beside its root span's. */
   metadata?: Record<string, string>;
 }
 
@@ -131,6 +131,119 @@ export function langfuseFeedback(scores: readonly unknown[]): Feedback[] {
     if (comment) item.comment = comment;
     if (by) item.by = by;
     feedback.push(item);
+  }
+  return feedback;
+}
+
+// Braintrust: a project's logs, as its API returns them (POST /btql with project_logs, or the fetch
+// endpoint): one event per span, with its type in span_attributes, the run as root_span_id and the
+// parent spans as span_parents, all by span ID. A run's name, tags and the application's metadata are
+// usually on its root span, so rules read them from there.
+
+/** A Braintrust log event: the fields an import reads. */
+export interface BraintrustEvent {
+  id?: unknown; span_id?: unknown; root_span_id?: unknown; span_parents?: unknown; is_root?: unknown; created?: unknown;
+  span_attributes?: unknown; input?: unknown; output?: unknown; expected?: unknown; error?: unknown; metadata?: unknown; metrics?: unknown;
+  scores?: unknown; tags?: unknown; comments?: unknown; audit_data?: unknown; _xact_id?: unknown;
+}
+
+const seconds = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? new Date(Math.round(value * 1000)).toISOString() : undefined);
+const tagsOf = (value: unknown) => (Array.isArray(value) ? value.filter((tag): tag is string => typeof tag === "string") : []);
+/** What the application put in a span's metadata, without the request settings Braintrust's wrappers copy there. */
+const ownMetadata = (event: BraintrustEvent) => (plain(event.metadata) ? Object.fromEntries(Object.entries(event.metadata).filter(([key]) => !BRAINTRUST_REQUEST.has(key))) : {});
+const spanType = (event: BraintrustEvent) => (plain(event.span_attributes) ? event.span_attributes.type : undefined);
+/** A span a Braintrust scorer logged, with a model's or a function's verdict: not the application's. */
+const scorer = (event: BraintrustEvent) => plain(event.span_attributes) && (event.span_attributes.purpose === "scorer" || event.span_attributes.type === "score");
+
+/** Braintrust's llm and tool spans as stored spans, with their tasks from `rules`. `roots` holds the runs' root spans, by root_span_id. */
+export function braintrustSpans(events: readonly BraintrustEvent[], roots: ReadonlyMap<string, BraintrustEvent>, rules: readonly TaskRule[]): StoredSpan[] {
+  const spans: StoredSpan[] = [];
+  for (const event of events) {
+    const type = spanType(event);
+    if ((type !== "llm" && type !== "tool") || scorer(event)) continue;
+    const id = text(event.span_id), traceId = text(event.root_span_id), metrics = plain(event.metrics) ? event.metrics : {};
+    const start = seconds(metrics.start) ?? text(event.created);
+    if (!id || !traceId || !start) continue;
+    const name = plain(event.span_attributes) ? text(event.span_attributes.name) ?? "" : "";
+    const root = roots.get(traceId), rootName = root && plain(root.span_attributes) ? text(root.span_attributes.name) ?? "" : "";
+    const tags = [...new Set([...tagsOf(root?.tags), ...tagsOf(event.tags)])], metadata = { ...(root ? ownMetadata(root) : {}), ...ownMetadata(event) };
+    const recorded: Record<string, unknown> = {
+      "braintrust.span.type": type, "braintrust.input": event.input ?? undefined, "braintrust.output": event.output ?? undefined,
+      "braintrust.metadata": plain(event.metadata) ? event.metadata : undefined, "braintrust.metrics": metrics, "braintrust.error": event.error ?? undefined,
+      // What the call was recorded with, kept for rules written later and for the reader.
+      "braintrust.span.name": name || undefined, "braintrust.root.name": rootName || undefined, "braintrust.tags": tags.length ? tags : undefined,
+      "braintrust.app_metadata": Object.keys(metadata).length ? metadata : undefined, "user.id": text(metadata.user_id) ?? text(metadata.userId),
+    };
+    const attributes = Object.fromEntries(Object.entries(recorded).filter(([, value]) => value !== undefined));
+    convertDialect(name, attributes);
+    // The request's own metadata is now in the conventions' attributes; the application's is braintrust.app_metadata.
+    delete attributes["braintrust.metadata"];
+    const operation = attributes["gen_ai.operation.name"];
+    if (operation !== "chat" && operation !== "execute_tool") continue;
+    if (operation === "chat") {
+      const task = taskOf({ name, traceName: rootName, tags, metadata }, rules);
+      if (task) attributes["openmerit.task"] = task;
+    }
+    const parentId = Array.isArray(event.span_parents) ? text(event.span_parents[0]) : undefined;
+    spans.push({
+      id, traceId, ...(parentId ? { parentId } : {}), startTime: start, endTime: seconds(metrics.end) ?? start, conventions: GENAI_CONVENTIONS,
+      attributes: attributes as unknown as CallAttributes & ToolExecutionAttributes,
+    });
+  }
+  return spans;
+}
+
+/**
+ * Braintrust feedback as OpenMerit feedback: each score and comment on an llm span is feedback on that
+ * call, and on a root span feedback on its run. Braintrust keeps one value per score name on a span, so
+ * each becomes one feedback item that a later sync replaces. A score or comment a person gave in
+ * Braintrust's app is a review; one the application logged is explicit. An expected output is editedText:
+ * a review when a person set it, an implicit edit when the application did. Spans Braintrust's scorers logged, a model's verdicts,
+ * are left out, as are scores on other spans.
+ */
+export function braintrustFeedback(events: readonly BraintrustEvent[]): Feedback[] {
+  const feedback: Feedback[] = [];
+  for (const event of events) {
+    if (scorer(event)) continue;
+    const span = text(event.span_id), run = text(event.root_span_id), type = spanType(event);
+    const on = type === "llm" && span ? { callId: span } : event.is_root === true && run ? { traceId: run } : null;
+    if (!on || !span) continue;
+    // Who last set each score, and the expected output, from the span's audit trail: a person in Braintrust's
+    // app (source "app"), or the application through the API. Through the API, the user Braintrust names is
+    // the API key's owner, not who gave the feedback, so only a person's is kept.
+    const setBy = new Map<string, { person: boolean; by?: string }>();
+    let lastMerge: { person: boolean; by?: string } | undefined;
+    for (const item of Array.isArray(event.audit_data) ? event.audit_data.filter(plain) : []) {
+      const change = plain(item.audit_data) ? item.audit_data : {}, path = Array.isArray(change.path) ? change.path : [];
+      if (change.action !== "merge") continue;
+      const person = item.source === "app", by = person && plain(item.metadata) ? text(item.metadata.user_id) : undefined, who = { person, ...(by ? { by } : {}) };
+      if (path[0] === "scores") for (const name of plain(change.to) ? Object.keys(change.to) : typeof path[1] === "string" ? [path[1]] : []) setBy.set(`score:${name}`, who);
+      if (path[0] === "expected") setBy.set("expected", who);
+      lastMerge = who;
+    }
+    // Braintrust records no time for a score, so it takes the span's; it expires with its call.
+    const time = seconds(plain(event.metrics) ? event.metrics.end : undefined) ?? text(event.created);
+    if (!time) continue;
+    if (plain(event.scores)) {
+      for (const [name, value] of Object.entries(event.scores)) {
+        if (typeof value !== "number") continue;
+        const who = setBy.get(`score:${name}`);
+        feedback.push({ id: `braintrust:${span}:score:${name}`, ...on, kind: who?.person ? "review" : "explicit", name, value, time, ...(who?.by ? { by: who.by } : {}) });
+      }
+    }
+    // An expected output is what the answer should have been: a reviewer's, unless the application set it.
+    // Braintrust records it as a change of its own only when it changes alone; sent with scores, it rides on
+    // the last change, and logged with the span it has none, so the application set it.
+    if (event.expected !== null && event.expected !== undefined) {
+      const who = setBy.get("expected") ?? lastMerge;
+      feedback.push({ id: `braintrust:${span}:expected`, ...on, kind: who?.person ? "review" : "implicit", name: "expected", editedText: typeof event.expected === "string" ? event.expected : JSON.stringify(event.expected), time, ...(who?.by ? { by: who.by } : {}) });
+    }
+    for (const comment of Array.isArray(event.comments) ? event.comments.filter(plain) : []) {
+      const said = plain(comment.comment) ? text(comment.comment.text) : undefined, id = text(comment.id), at = text(comment.created) ?? time;
+      if (!said || !id) continue;
+      const fromApp = comment.source === "app", author = fromApp && plain(comment.metadata) ? text(comment.metadata.user_id) : undefined;
+      feedback.push({ id: `braintrust:comment:${id}`, ...on, kind: fromApp ? "review" : "explicit", name: "comment", comment: said, time: at, ...(author ? { by: author } : {}) });
+    }
   }
   return feedback;
 }
