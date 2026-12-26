@@ -35,7 +35,7 @@ It runs the pinned Wrangler with `--strict`, which stops if someone changed the 
 
 Deploy `scout-serving` before `domain-router` when a change spans both, as the rebuild cutover did.
 
-**Mail on Google Workspace — 26 December 2026.** `openmerit.ai` mail now runs on Google Workspace (see [Email](#email)), so `email/`, `wrangler.email.jsonc` and the `email` deploy key are gone. The deployed `openmerit-email` Worker and the zone's Email Routing rules stay until the owner approves deleting them; nothing sends them mail since the MX record points at Google.
+**Mail on Google Workspace — 26 December 2026.** `openmerit.ai` mail now runs on Google Workspace (see [Email](#email)), so `email/`, `wrangler.email.jsonc` and the `email` deploy key are gone. With the owner's approval, the deployed `openmerit-email` Worker was deleted, Email Routing was turned off on the zone and the root SPF record now authorizes only Google. Returning to Cloudflare forwarding would mean onboarding Email Routing again.
 
 **Search without the enter icon — deployed 5 December 2026.** `scout-serving` version `586339f3`, from `03f236f` (#345), drops the ↵ from the selected docs search result. It replaces `f30493c4` from `86b7f2e`, the rollback target; `domain-router` is unchanged at `2fa19d4a`. Search was checked live, along with `/`, `/docs/`, `/docs/install/`, `/docs/changelog/`, `/docs/search.json`, `/contact-sales/`, the social card and the `/scout` and `/playground/scout/` redirects.
 
@@ -77,7 +77,7 @@ The hosted terminal sample's `openmerit-terminal-preview` Worker and its configu
 
 ## Email
 
-`openmerit.ai` mail runs on Google Workspace (Business Starter, billed in the UAE on the monthly plan; Lazim is the admin). The zone's MX record is `smtp.google.com`, the root SPF record is `v=spf1 include:_spf.mx.cloudflare.net include:_spf.google.com ~all`, Google signs with the `google._domainkey` DKIM key, and DMARC is `p=reject`, so every new sender must pass SPF or DKIM first.
+`openmerit.ai` mail runs on Google Workspace (Business Starter, billed in the UAE on the monthly plan; Lazim is the admin). The zone's MX record is `smtp.google.com`, the root SPF record is `v=spf1 include:_spf.google.com ~all`, Google signs with the `google._domainkey` DKIM key, and DMARC is `p=reject`, so every new sender must pass SPF or DKIM first.
 
 | Address | Kind | Reaches |
 |---|---|---|
