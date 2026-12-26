@@ -1,6 +1,6 @@
 # Primary domain migration
 
-## Current routing — unreleased source, 26 December 2026
+## Current routing — deployed 26 December 2026
 
 The domain router serves `openmerit.ai` and `www.openmerit.ai`, which redirects to the apex with HTTP 308. `openmerit.site` is retired: the router no longer has its routes, redirects or the `.site`-to-`.ai` rewrite of served pages, and the domain takes no mail. Memo readers who signed up on `.site` keep their accounts, because the memo database stores readers by email, not by domain. The dated records below describe the migration and the earlier `.site` routing.
 
