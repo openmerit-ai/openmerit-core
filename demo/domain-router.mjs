@@ -2,7 +2,7 @@ import { withPrimaryDomain } from './domain-migration.mjs';
 import { capturePageview } from './pageview.ts';
 import { publicSiteResponse } from './public-site.ts';
 
-const siteHosts = new Set(['openmerit.ai', 'www.openmerit.ai', 'openmerit.site', 'www.openmerit.site']);
+const siteHosts = new Set(['openmerit.ai', 'www.openmerit.ai']);
 const memoAssets = new Set(['/memo.css', '/memo-access.css', '/memo-access.js']);
 const cloudPrefixes = ['/mcp', '/.well-known/oauth-protected-resource', '/api'];
 const isCloudPath = path => cloudPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`));

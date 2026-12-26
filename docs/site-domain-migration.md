@@ -1,8 +1,12 @@
 # Primary domain migration
 
-## Current routing — unreleased source, 3 November 2026
+## Current routing — unreleased source, 26 December 2026
 
-The domain router serves `openmerit.ai` and `www.openmerit.ai`. `openmerit.site` and `www.openmerit.site` keep only their HTTP 308 redirect to the same path and query on `openmerit.ai`; the old `.site` memo sign-in and API exceptions are removed. The `dash.openmerit.ai` and `dash.openmerit.site` hosts are no longer routed, and the hosted terminal sample Worker and its configuration are removed from the repository. Releasing this needs an approved `domain-router` deploy; DNS, custom-domain and mail configuration are unchanged by the source change. Since 26 December 2026, `.site` takes no mail; [Email](site-deployment.md#email) describes the current mail setup. The router also sends a cookieless, anonymous PostHog `$pageview` for successful HTML page requests on `openmerit.ai`; see [website pageviews](site-deployment.md#deploying) in the deployment runbook. The dated records below describe earlier routing, including the dashboard hosts and `.site` exceptions.
+The domain router serves `openmerit.ai` and `www.openmerit.ai`, which redirects to the apex with HTTP 308. `openmerit.site` is retired: the router no longer has its routes, redirects or the `.site`-to-`.ai` rewrite of served pages, and the domain takes no mail. Memo readers who signed up on `.site` keep their accounts, because the memo database stores readers by email, not by domain. The dated records below describe the migration and the earlier `.site` routing.
+
+## Routing — 3 November 2026
+
+The `dash.openmerit.ai` and `dash.openmerit.site` hosts are no longer routed, and the hosted terminal sample Worker and its configuration are removed from the repository. Releasing this needs an approved `domain-router` deploy; DNS, custom-domain and mail configuration are unchanged by the source change. The router also sends a cookieless, anonymous PostHog `$pageview` for successful HTML page requests on `openmerit.ai`; see [website pageviews](site-deployment.md#deploying) in the deployment runbook. The dated records below describe earlier routing, including the dashboard hosts and `.site` exceptions.
 
 ## Memo source reconciliation — local only, 29 October 2026
 
