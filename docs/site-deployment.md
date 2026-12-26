@@ -32,9 +32,10 @@ It runs the pinned Wrangler with `--strict`, which stops if someone changed the 
 | `playground-claims` | `playground-claims` | `playground/wrangler.jsonc` | Sahra Health's customer claims and enrollment workflows |
 | `site` | `openmerit-site` | `wrangler.jsonc` | Protected memo. Code-only release with asset-retention checks and no container rollout |
 | `app` | `openmerit-app` | `wrangler.app.jsonc` | `app.openmerit.ai`: the cloud plan's run, task and account pages, built from `app/` by `scripts/build-app.ts` and served by `app/worker.ts`. Clerk sign-in; data from the cloud app's `/api/*`. Its first deploy creates the `app.openmerit.ai` custom domain |
-| `email` | `openmerit-email` | `wrangler.email.jsonc` | Inbound `openmerit.ai` aliases that reach more than one person; see [Email forwarding](#email-forwarding) |
 
 Deploy `scout-serving` before `domain-router` when a change spans both, as the rebuild cutover did.
+
+**Mail on Google Workspace — 26 December 2026.** `openmerit.ai` mail now runs on Google Workspace (see [Email](#email)), so `email/`, `wrangler.email.jsonc` and the `email` deploy key are gone. The deployed `openmerit-email` Worker and the zone's Email Routing rules stay until the owner approves deleting them; nothing sends them mail since the MX record points at Google.
 
 **Search without the enter icon — deployed 5 December 2026.** `scout-serving` version `586339f3`, from `03f236f` (#345), drops the ↵ from the selected docs search result. It replaces `f30493c4` from `86b7f2e`, the rollback target; `domain-router` is unchanged at `2fa19d4a`. Search was checked live, along with `/`, `/docs/`, `/docs/install/`, `/docs/changelog/`, `/docs/search.json`, `/contact-sales/`, the social card and the `/scout` and `/playground/scout/` redirects.
 
@@ -60,7 +61,7 @@ Deploy `scout-serving` before `domain-router` when a change spans both, as the r
 
 **Scout sign-in retired — unreleased source, 26 November 2026.** At the owner's request, `/scout/` and its Clerk sign-in are gone: `scout-serving` answers `/scout` and every path under it, including `/scout/api/auth` and `/scout/api/session`, with a 308 to `/contact-sales/`, and the homepage's **Get Demo** button and every page's nav link go there. Nothing else used those APIs; `app.openmerit.ai` has its own sign-in. Deployed on 26 November 2026 as version `6d4d65ac`; with the owner's approval its unused `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` secrets were then deleted (version `8f15550e`). Its leftover `OPENAI_API_KEY` and `SCOUT_CONNECTOR_KEY` secrets, which nothing in its bundle read, followed (version `855f82a8`), so it holds no secrets. Rolling back to `a1ed3938` or earlier restores the sign-in page without those secrets, so its APIs would answer 503.
 
-**Team inbox — unreleased source, 26 November 2026.** `email/` and `wrangler.email.jsonc` are back, so `openmerit-email` is managed from this checkout again (key `email`); the deployed version matched the last source except for `team@`. `team@openmerit.ai` reaches lazim and praveen, and the contact-sales form sends there. See [Email forwarding](#email-forwarding) for the order of the deploy and the routing rule.
+**Team inbox — unreleased source, 26 November 2026.** `email/` and `wrangler.email.jsonc` are back, so `openmerit-email` is managed from this checkout again (key `email`); the deployed version matched the last source except for `team@`. `team@openmerit.ai` reaches lazim and praveen, and the contact-sales form sends there. Superseded on 26 December 2026 by Google Workspace; see [Email](#email).
 
 **Contact-sales form — unreleased source, 26 November 2026.** `scout-serving` handles `POST /contact-sales/api` in `demo/contact.ts`. It validates the form, allows three submissions a minute per IP (`CONTACT_RATE`, rate-limit namespace `2026112601`) and emails each request through the `CONTACT_EMAIL` send binding from `CONTACT_FROM` (`memo@openmerit.ai`, the sender the memo already verified) to `CONTACT_TO` (`team@openmerit.ai`, the only allowed destination), with Reply-To set to the sender. It stores nothing. The deploy that first adds these bindings is an email change and needs the owner's approval like any deploy. After it, submit the form once with a real address and check the email arrives and Reply-To works; the form falls back to the `mailto:` address when sending fails.
 
@@ -74,22 +75,21 @@ Deploy `scout-serving` before `domain-router` when a change spans both, as the r
 
 The hosted terminal sample's `openmerit-terminal-preview` Worker and its configuration were removed from the repository. The router had already stopped binding it. Any Worker still deployed in Cloudflare is not managed from this checkout; deleting it is a separate action that needs the owner's approval.
 
-## Email forwarding
+## Email
 
-An Email Routing rule forwards an alias to exactly one verified destination, so the single-person aliases on `openmerit.ai` (`lazim@`, `praveen@`, `akhil@`, `invest@`) are plain forwarding rules. An alias that reaches several people has a rule that sends it to the `openmerit-email` Worker instead. [`email/worker.ts`](../email/worker.ts) lists each such alias with its recipients, forwards every message to all of them and rejects addresses it has no list for.
+`openmerit.ai` mail runs on Google Workspace (Business Starter, billed in the UAE on the monthly plan; Lazim is the admin). The zone's MX record is `smtp.google.com`, the root SPF record is `v=spf1 include:_spf.mx.cloudflare.net include:_spf.google.com ~all`, Google signs with the `google._domainkey` DKIM key, and DMARC is `p=reject`, so every new sender must pass SPF or DKIM first.
 
-| Alias | Recipients |
-|---|---|
-| `code@openmerit.ai` | lazim and praveen |
-| `team@openmerit.ai` | lazim and praveen; also where the contact-sales form sends |
+| Address | Kind | Reaches |
+|---|---|---|
+| `lazim@`, `praveen@` | Mailbox | its owner |
+| `team@` | Group | lazim and praveen; the contact-sales form sends here |
+| `code@` | Group | lazim and praveen |
+| `invest@` | Group | lazim |
+| `akhil@` | Group | Akhil's personal address, an external member |
 
-To add a recipient or alias:
+Groups must let anyone on the web post, or outside senders and the contact-sales form bounce. Add or change addresses in the Google Admin console; that needs no DNS change or deploy.
 
-1. Check that each destination is a verified address under Email Routing's destination addresses; the Worker cannot forward to an unverified one. Adding a destination sends its owner a verification email.
-2. Add it to `recipients` in `email/worker.ts`, merge, and deploy with `npm run deploy -- email`.
-3. For a new alias, create the routing rule only after that deploy: a custom address on the `openmerit.ai` zone whose action is **Send to a Worker** with `openmerit-email`.
-
-Rule changes and destination changes are email changes and need the owner's approval, like deploys. After a change, send a real message to the alias and confirm that every recipient received it; the zone's Email Routing activity log shows each delivery. A successful deploy or API response is not proof of delivery. Replies go out from each person's own mailbox: Email Routing only receives mail, so nobody can send as `team@` without a separate outbound provider.
+Outbound mail from the Workers is separate. The memo login codes and the contact-sales form send from `memo@openmerit.ai` through Cloudflare Email Sending, whose records live on `cf-bounce.openmerit.ai`, and Clerk sends from `clkmail.openmerit.ai`. Changes to MX, SPF, DKIM or DMARC records are email changes and need the owner's approval; after one, send a real message to each address above and check that it arrives.
 
 ## Rolling back
 
@@ -110,7 +110,6 @@ What a Worker rollback does **not** undo:
 Per Worker:
 
 - **`scout-serving`:** a rollback also changes the landing page. Check `/`, `/contact-sales/` and that `/scout/` redirects to `/contact-sales/`. Rolling back across `remove-scout-1` cannot restore the deleted Durable Objects.
-- **`email`:** send a real message to each alias in [Email forwarding](#email-forwarding) and confirm every recipient received it. If the Worker itself is failing, pointing the alias's rule back at a single verified destination restores delivery to that person.
 - **`app`:** a rollback before the app pages restores the static mockup. Check `/`, `/config.json` and `/r/<id>/`.
 - **`domain-router`:** check apex, `www` and legacy `.site` hosts, plus `/memo`, `/mcp` and `/api/me`. The route and pageview cases are in `demo/test/domain-migration.test.mjs`. Rolling back before the website pageviews stops them. Rolling back before the cloud app routes sends `/mcp` and `/api/*` to `openmerit-scout-alpha`, which returns 404.
 - **`site`:** the live version is `9b86e5da-ea75-4463-9d6b-4bc148eb7722` (148), deployed through the wrapper on 4 November 2026 from `8c6070cba2ae` (#46). It is also the latest upload. The [code-only restoration](site-memo.md#protected-memo-reconciliation--released-29-october-2026) was first released as `ebd22a17-37dc-4cad-8348-08f208a83712` (147) on 29 October from `8c1cf81d01eb` (#33). Release 148 applied the `remove-demo-v1` migration, which deleted the retired demo's Durable Object classes, and the live migration tag is now `remove-demo-v1`; see [demo retirement](site-memo.md#demo-retirement--released-4-november-2026). Do not roll back to 147 or earlier: their configuration predates that migration. The configuration retains uploaded assets. Because `keep_assets` inherits the latest upload, the wrapper requires a sole 100% active version matching the latest upload. It rejects every other undeployed latest version and split deployment. Do not activate an intermediate version merely to clear this guard. Do not run concurrent uploads during a site release: the remote check and upload are not atomic. After an approved release, check an existing memo session, real email-code login, protected Markdown, reader/admin permissions, logout and all referenced assets. No production test writes or real email sends are authorized by local verification alone.
