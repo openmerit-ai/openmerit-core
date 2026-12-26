@@ -35,6 +35,8 @@ It runs the pinned Wrangler with `--strict`, which stops if someone changed the 
 
 Deploy `scout-serving` before `domain-router` when a change spans both, as the rebuild cutover did.
 
+**`.site` retired — deployed 26 December 2026.** `domain-router` version `06baea2b`, from `789d4c4` (#390), drops the `openmerit.site` routes, redirects and page rewrite; the `openmerit.site` zone was deleted the same day. It replaces `55787065` from `ce53faa`, the rollback target, though rolling back cannot bring `.site` back without the zone. `/`, `/docs/`, `/contact-sales/`, `/memo/`, `/memo.css`, the `www` redirect, `/scout/`, `/api/me`, `POST /mcp` and the OAuth metadata answered as before the deploy.
+
 **Mail on Google Workspace — 26 December 2026.** `openmerit.ai` mail now runs on Google Workspace (see [Email](#email)), so `email/`, `wrangler.email.jsonc` and the `email` deploy key are gone. With the owner's approval, the deployed `openmerit-email` Worker was deleted, Email Routing was turned off on the zone and the root SPF record now authorizes only Google. The same day, Email Routing was turned off on `openmerit.site` too and its four aliases deleted, so the legacy domain receives no mail. Returning to Cloudflare forwarding would mean onboarding Email Routing again.
 
 **Search without the enter icon — deployed 5 December 2026.** `scout-serving` version `586339f3`, from `03f236f` (#345), drops the ↵ from the selected docs search result. It replaces `f30493c4` from `86b7f2e`, the rollback target; `domain-router` is unchanged at `2fa19d4a`. Search was checked live, along with `/`, `/docs/`, `/docs/install/`, `/docs/changelog/`, `/docs/search.json`, `/contact-sales/`, the social card and the `/scout` and `/playground/scout/` redirects.
