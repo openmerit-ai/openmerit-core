@@ -89,7 +89,7 @@ The hosted terminal sample's `openmerit-terminal-preview` Worker and its configu
 
 Groups must let anyone on the web post, or outside senders and the contact-sales form bounce. Add or change addresses in the Google Admin console; that needs no DNS change or deploy.
 
-`openmerit.site` takes no mail: Email Routing is off, it has no MX record, and its SPF record is `v=spf1 -all` with DMARC `p=reject`, so nobody can send as it. Neither domain has Email Routing rules or destination addresses left.
+`openmerit.site` takes no mail: its Cloudflare zone was deleted on 26 December 2026. Neither domain has Email Routing rules or destination addresses left.
 
 Outbound mail from the Workers is separate. The memo login codes and the contact-sales form send from `memo@openmerit.ai` through Cloudflare Email Sending, whose records live on `cf-bounce.openmerit.ai`, and Clerk sends from `clkmail.openmerit.ai`. Changes to MX, SPF, DKIM or DMARC records are email changes and need the owner's approval; after one, send a real message to each address above and check that it arrives.
 
