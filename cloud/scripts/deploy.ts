@@ -24,8 +24,15 @@ const ORIGIN = (process.env.RIVET_ORIGIN ?? "https://openmeritdr2i.onrivet.dev")
 const REQUIRED_CHECKS = ["verify", "cloud", "cloud-image"];
 /** How long a deploy waits for the origin to report the commit it rolled out. */
 const SERVING_WAIT_MS = 5 * 60_000;
-/** Cluster secrets the pool reads, each set from the variable of the same name. The pool reads only those set on the cluster. */
+/** Cluster secrets the pool reads, each set from the variable of the same name unless SOURCE names another. The pool reads only those set on the cluster. */
 const SECRETS = ["CLERK_SECRET_KEY", "OPENROUTER_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "OPENMERIT_KEY_ENCRYPTION_KEY"];
+/**
+ * Production pays for models with its own OpenRouter key, so orbs' tests and scripts on the
+ * project's OPENROUTER_API_KEY never spend production's limit. It is never copied from
+ * OPENROUTER_API_KEY.
+ */
+const SOURCE: Record<string, string> = { OPENROUTER_API_KEY: "OPENROUTER_API_KEY_PRODUCTION" };
+const source = (name: string): string => SOURCE[name] ?? name;
 /** Plain pool variables, from this environment when set. */
 const SETTINGS = ["CLERK_PUBLISHABLE_KEY", "STRIPE_PRICE_ID", "STRIPE_METER_EVENT", "OPENMERIT_PUBLIC_URL", "OPENMERIT_APP_URL", "OPENMERIT_CASE_WRITER_MODEL", "OPENMERIT_JUDGE_MODEL"];
 /**
@@ -136,13 +143,13 @@ function clusterSecrets(): Set<string> {
  */
 async function secrets(): Promise<void> {
   credentials();
-  const present = SECRETS.filter(name => process.env[name]);
-  const missing = SECRETS.filter(name => !process.env[name]);
-  if (!present.length) fail(`None of ${SECRETS.join(", ")} is set in this environment.`);
+  const present = SECRETS.filter(name => process.env[source(name)]);
+  const missing = SECRETS.filter(name => !process.env[source(name)]).map(source);
+  if (!present.length) fail(`None of ${SECRETS.map(source).join(", ")} is set in this environment.`);
   if (missing.length) console.log(`Not set in this environment, so left as they are on the cluster: ${missing.join(", ")}.`);
   if (!flag("--yes")) await confirm(`Set ${present.length} secrets on ${CLUSTER}?`);
   for (const name of present) {
-    const result = spawnSync(rivet, ["cluster", "secret", "set", name, "--from-env", name, "--cluster", CLUSTER, ...(process.env.RIVET_ORG ? ["--org", process.env.RIVET_ORG] : []), "--yes"], { cwd: root, stdio: "inherit" });
+    const result = spawnSync(rivet, ["cluster", "secret", "set", name, "--from-env", source(name), "--cluster", CLUSTER, ...(process.env.RIVET_ORG ? ["--org", process.env.RIVET_ORG] : []), "--yes"], { cwd: root, stdio: "inherit" });
     if (result.status !== 0) fail(`Setting ${name} failed.`);
   }
   console.log(`Set ${present.join(", ")} on ${CLUSTER}.`);
