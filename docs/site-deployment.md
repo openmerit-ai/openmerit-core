@@ -35,7 +35,7 @@ It runs the pinned Wrangler with `--strict`, which stops if someone changed the 
 
 Deploy `scout-serving` before `domain-router` when a change spans both, as the rebuild cutover did.
 
-**Mail on Google Workspace — 26 December 2026.** `openmerit.ai` mail now runs on Google Workspace (see [Email](#email)), so `email/`, `wrangler.email.jsonc` and the `email` deploy key are gone. With the owner's approval, the deployed `openmerit-email` Worker was deleted, Email Routing was turned off on the zone and the root SPF record now authorizes only Google. Returning to Cloudflare forwarding would mean onboarding Email Routing again.
+**Mail on Google Workspace — 26 December 2026.** `openmerit.ai` mail now runs on Google Workspace (see [Email](#email)), so `email/`, `wrangler.email.jsonc` and the `email` deploy key are gone. With the owner's approval, the deployed `openmerit-email` Worker was deleted, Email Routing was turned off on the zone and the root SPF record now authorizes only Google. The same day, Email Routing was turned off on `openmerit.site` too and its four aliases deleted, so the legacy domain receives no mail. Returning to Cloudflare forwarding would mean onboarding Email Routing again.
 
 **Search without the enter icon — deployed 5 December 2026.** `scout-serving` version `586339f3`, from `03f236f` (#345), drops the ↵ from the selected docs search result. It replaces `f30493c4` from `86b7f2e`, the rollback target; `domain-router` is unchanged at `2fa19d4a`. Search was checked live, along with `/`, `/docs/`, `/docs/install/`, `/docs/changelog/`, `/docs/search.json`, `/contact-sales/`, the social card and the `/scout` and `/playground/scout/` redirects.
 
@@ -88,6 +88,8 @@ The hosted terminal sample's `openmerit-terminal-preview` Worker and its configu
 | `akhil@` | Group | Akhil's personal address, an external member |
 
 Groups must let anyone on the web post, or outside senders and the contact-sales form bounce. Add or change addresses in the Google Admin console; that needs no DNS change or deploy.
+
+`openmerit.site` takes no mail: Email Routing is off, it has no MX record, and its SPF record is `v=spf1 -all` with DMARC `p=reject`, so nobody can send as it. Neither domain has Email Routing rules or destination addresses left.
 
 Outbound mail from the Workers is separate. The memo login codes and the contact-sales form send from `memo@openmerit.ai` through Cloudflare Email Sending, whose records live on `cf-bounce.openmerit.ai`, and Clerk sends from `clkmail.openmerit.ai`. Changes to MX, SPF, DKIM or DMARC records are email changes and need the owner's approval; after one, send a real message to each address above and check that it arrives.
 
