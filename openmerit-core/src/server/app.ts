@@ -13,6 +13,7 @@ import type { Config } from "./config.ts";
 import { serve, type Handler } from "./http.ts";
 import { handleFeedback, handleOtlp, tracesFrom, type OpenTraces } from "./ingest.ts";
 import { handleMcp } from "./mcp.ts";
+import { isActive, notePlan, refreshPlans, traceLimits } from "./trace-limits.ts";
 import { createRegistry, type AppClient, type Registry } from "./registry.ts";
 import { bundledCatalogue, setServices, type Services } from "./services.ts";
 
@@ -41,7 +42,13 @@ async function stripeWebhook(request: Request, deps: AppDeps): Promise<Response>
   catch (error) { return json(400, { error: error instanceof Error ? error.message : "Invalid signature" }); }
   const update = planUpdate(event);
   if (!update) return json(200, { received: true, ignored: event.type });
-  const applied = await deps.client.account.getOrCreate([update.accountId]).applyStripe(update);
+  const account = deps.client.account.getOrCreate([update.accountId]);
+  const applied = await account.applyStripe(update);
+  // The trace routes read the plan from the trace database: a new or cancelled subscription counts at once, not at the next hourly refresh.
+  if (deps.traces && deps.config.mode === "hosted") {
+    try { await notePlan((await deps.traces()).database, update.accountId, isActive((await account.info()).plan)); }
+    catch (error) { console.error("Recording a plan for traces failed:", error); }
+  }
   return json(200, { received: true, applied: applied.applied });
 }
 
@@ -116,8 +123,8 @@ export function createHandler(given: AppDeps): Handler {
       }
       if (path === "/mcp") return await handleMcp(request, deps);
       if (path === "/api/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, deps);
-      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, deps.traces);
-      if (path === "/api/feedback") return await handleFeedback(request, deps.traces);
+      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, deps.traces, traceLimits(deps.config));
+      if (path === "/api/feedback") return await handleFeedback(request, deps.traces, traceLimits(deps.config));
       const answered = await api(request, url);
       if (answered) return answered;
       // Self-hosted, every other GET is the web app.
@@ -154,7 +161,17 @@ export async function startApp(options: StartOptions): Promise<{ server: Server;
   const client: AppClient = options.local
     ? createClient<Registry>({ endpoint: `http://127.0.0.1:${options.local.port}`, token: options.local.token })
     : createClient<Registry>();
-  const deps: AppDeps = { client, auth: options.auth, billing, config: options.config };
+  const traces = tracesFrom(options.config);
+  const deps: AppDeps = { client, auth: options.auth, billing, config: options.config, traces };
+  // Hosted, the trace routes take only accounts with an active plan, which the ingest process reads from the trace database.
+  if (traces && options.config.mode === "hosted") {
+    const refresh = () => {
+      traces().then(open => refreshPlans(open.database, async accountId => isActive((await client.account.get([accountId]).info()).plan)))
+        .catch((error: unknown) => console.error("Recording plans for traces failed:", error));
+    };
+    setTimeout(refresh, 15_000).unref();
+    setInterval(refresh, 3_600_000).unref();
+  }
   const server = await serve(createHandler(deps), options.config.port, options.config.host);
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, client, registry };
 }

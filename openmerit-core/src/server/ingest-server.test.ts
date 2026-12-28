@@ -11,6 +11,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { serve } from "./http.ts";
 import { createIngestKey, opener } from "./ingest.ts";
+import { notePlan } from "./trace-limits.ts";
 import { postgres, type StoredCall } from "../traces/index.ts";
 
 const freePort = async () => {
@@ -31,9 +32,11 @@ test("the ingest process stores traces and feedback in the shared Postgres, take
   await socket.start();
   const url = `postgres://postgres@${socket.getServerConn()}/postgres`;
   try {
-    // The app's server makes the key; here a store on the same database, closed before the process opens it.
+    // The app's server makes the key and records the account's plan, which the process, hosted, reads; here a
+    // store on the same database, closed before the process opens it.
     const app = await opener(() => postgres(url), null)();
     const { key } = await createIngestKey(app, scope, "app", "user");
+    await notePlan(app.database, scope.accountId, true);
     await app.store.close();
 
     const port = await freePort(), base = `http://127.0.0.1:${port}`;
