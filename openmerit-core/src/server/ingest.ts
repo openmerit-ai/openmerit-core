@@ -20,8 +20,9 @@ export type OpenTraces = () => Promise<Traces>;
 
 /**
  * The largest request the endpoint reads, before and after gzip. Reading a protobuf request takes about
- * 19 times its size in memory, so this bounds the work of one request near 150 MB. serve() in app.ts
- * still receives a whole body before any route sees it.
+ * 19 times its size in memory, so this bounds the work of one request near 150 MB. The app's serve()
+ * still receives a whole body before any route sees it; the ingest process drops a body past this size
+ * before answering 413.
  */
 export const MAX_OTLP_BYTES = 8 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,8 +38,10 @@ const KEYS = [
 /**
  * The trace store the configuration names, or null when it names none. A store that already holds
  * traces is opened soon after the server starts, so its imports keep syncing without waiting for a request.
+ * `upkeep: false` is for the ingest process (ingest-server.ts): it only stores what arrives, and leaves
+ * imports and expiry to the app's server.
  */
-export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | "allowPrivateEndpoints">): OpenTraces | null {
+export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | "allowPrivateEndpoints">, { upkeep = true } = {}): OpenTraces | null {
   const where = config.traces;
   if (!where) return null;
   // The key is read when it is used: the server sets a self-hosted one after reading the configuration.
@@ -46,8 +49,8 @@ export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | 
     if ("databaseUrl" in where) return postgres(where.databaseUrl);
     mkdirSync(where.directory, { recursive: true, mode: 0o700 });
     return pglite(where.directory);
-  }, { key: () => config.keyEncryptionKey, allowPrivate: config.allowPrivateEndpoints });
-  if ("databaseUrl" in where || existsSync(where.directory)) {
+  }, upkeep ? { key: () => config.keyEncryptionKey, allowPrivate: config.allowPrivateEndpoints } : null);
+  if (upkeep && ("databaseUrl" in where || existsSync(where.directory))) {
     setTimeout(() => { traces().catch((error: unknown) => console.error("Opening the trace store failed:", error)); }, 10_000).unref();
   }
   return traces;
@@ -56,17 +59,22 @@ export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | 
 /**
  * Opens the store on `open`'s database on first use, adds the ingest keys' and imports' tables, and
  * expires old traces then and daily. With `imports`, it also syncs the imports that are due, then and
- * every few minutes.
+ * every few minutes. With null, it does neither: another process keeps the store.
  */
-export function opener(open: () => Promise<Database>, imports?: ImportOptions): OpenTraces {
+export function opener(open: () => Promise<Database>, imports?: ImportOptions | null): OpenTraces {
   let opening: Promise<Traces> | null = null;
   return () => opening ??= (async () => {
     const database = await open();
     let store: TraceStore;
     try {
       store = await traceStore(database);
-      for (const statement of [...KEYS, ...IMPORT_SCHEMA]) await database.query(statement);
+      // Under the store's lock, as its own tables are: servers and ingest processes may open a new database at once.
+      await database.transaction(async tx => {
+        await tx.query("SELECT pg_advisory_xact_lock(4207131926)");
+        for (const statement of [...KEYS, ...IMPORT_SCHEMA]) await tx.query(statement);
+      });
     } catch (error) { await database.close().catch(() => {}); throw error; }
+    if (imports === null) return { store, database };
     const expire = () => { store.expire().catch((error: unknown) => console.error("Expiring traces failed:", error)); };
     expire();
     setInterval(expire, DAY_MS).unref();
