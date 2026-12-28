@@ -18,6 +18,7 @@ const nav = [
   { id: "runs", href: "/", label: "Runs", icon: '<path d="M3 12h4l3-7 4 14 3-7h4"/>' },
   // Tasks counts the tasks that need a person (app/main.ts).
   { id: "tasks", href: "/tasks/", label: "Tasks", icon: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/>', count: true },
+  { id: "traces", href: "/traces/", label: "Traces", icon: '<path d="M4 6h10M4 12h16M4 18h7"/><circle cx="18" cy="6" r="2"/><circle cx="15" cy="18" r="2"/>' },
   { id: "guardrails", href: "/guardrails/", label: "Guardrails", icon: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/>' },
   { id: "project", href: "/project/", label: "Project settings", icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>' },
 ] as const;
@@ -34,6 +35,7 @@ const pages = [
   { view: "runs", title: "Runs", nav: "runs", path: "/" },
   { view: "run", title: "Run report", nav: "runs", path: "r" },
   { view: "tasks", title: "Tasks", nav: "tasks", path: "tasks" },
+  { view: "traces", title: "Traces", nav: "traces", path: "traces" },
   { view: "project", title: "Project settings", nav: "project", path: "project" },
   { view: "account", title: "Account settings", nav: "account", path: "account" },
   { view: "connections", title: "Coding agents", nav: "connections", path: "connections" },
