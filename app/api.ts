@@ -263,6 +263,8 @@ export interface Repo {
 
 export type EndpointKind = "openrouter" | "openai-compatible" | "anthropic";
 export interface Endpoint { id: string; kind: EndpointKind; baseUrl: string; allowedModels: string[] | "all"; keyLast4: string; verifiedAt: string | null; builtIn: boolean }
+// A project ingest key, which an application's OpenTelemetry exporter sends traces with. POST /api/ingest-keys also returns the key itself, once.
+export interface IngestKey { id: string; name: string; last4: string; createdBy: string; createdAt: string }
 
 export interface GuardrailsAt {
   level: Level;

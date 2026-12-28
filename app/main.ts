@@ -18,12 +18,13 @@ import { projectView } from "./views/project.ts";
 import { runView } from "./views/run.ts";
 import { runsView } from "./views/runs.ts";
 import { tasksView } from "./views/tasks.ts";
+import { tracesView } from "./views/traces.ts";
 
 declare const __LOGOS__: Record<string, string>;
 setLogos(__LOGOS__);
 
 const views: Record<string, (ctx: Ctx) => Promise<Mounted>> = {
-  runs: mount(runsView), run: mount(runView), tasks: mount(tasksView), connections: mount(connectionsView),
+  runs: mount(runsView), run: mount(runView), tasks: mount(tasksView), traces: mount(tracesView), connections: mount(connectionsView),
   guardrails: mount(guardrailsView), plan: mount(planView), data: mount(dataView), project: mount(projectView), account: mount(accountView), confirm: mount(confirmView),
 };
 

@@ -6,7 +6,7 @@
 // just created), preview-noorg (a token without an organization), preview-error, preview-slow and preview-expired. Each scenario keeps its own in-memory
 // state, so actions change what later requests return. Every name and number is fictional.
 import { GUARDRAIL_KINDS, LEVELS, resolveGuardrails, type Guardrails, type Level } from "../../openmerit-core/src/engine/guardrails.ts";
-import type { Decision, DeletedTask, Endpoint, Project, EvalAccepted, EvalCase, EvalDraft, EvalRevision, EvalSpec, EvalView, GitHubAccess, JobView, LiveProgress, MeasuredModel, Me, Repo, RepoReview, Report, Run, Spend, Subscriptions, Task, TaskOutput } from "../api.ts";
+import type { Decision, DeletedTask, Endpoint, IngestKey, Project, EvalAccepted, EvalCase, EvalDraft, EvalRevision, EvalSpec, EvalView, GitHubAccess, JobView, LiveProgress, MeasuredModel, Me, Repo, RepoReview, Report, Run, Spend, Subscriptions, Task, TaskOutput } from "../api.ts";
 import { tonicUltra } from "./tonic-ultra.ts";
 
 // A task's eval in the fake: the accepted one, any draft under review, and the task's output shape.
@@ -62,12 +62,15 @@ function drafterEval(): FakeEval {
 
 // The member's subscriptions, kept beside each scenario's state.
 // The organization's projects and the member's subscriptions, kept beside each scenario's state.
-interface Extra { projects: { id: string; name: string; createdAt: string }[]; slices: Record<string, Slice>; subscriptions: Subscriptions; polls: number }
+// Each project's ingest keys. The application a key is made for starts sending calls a few seconds later,
+// about 9 a second, so the Traces page shows them arriving; Tonic Ultra's projects start with none.
+interface FakeTraces { keys: IngestKey[]; base: number }
+interface Extra { projects: { id: string; name: string; createdAt: string }[]; slices: Record<string, Slice>; subscriptions: Subscriptions; polls: number; traces: Record<string, FakeTraces> }
 function extra(name: string): Extra {
   const projects = [{ id: "default", name: name === "tonic" ? "Tonic platform" : name === "populated" || name === "member" || name === "noplan" ? "Claims" : "Default project", createdAt: "2026-10-01T09:00:00Z" }];
   if (name === "tonic" || name === "populated" || name === "member") projects.push({ id: "prj_enrollment", name: "Enrollment", createdAt: "2026-11-21T09:00:00Z" });
   return {
-    projects, slices: Object.fromEntries(projects.slice(1).map((item) => [item.id, emptySlice()])), polls: 0,
+    projects, slices: Object.fromEntries(projects.slice(1).map((item) => [item.id, emptySlice()])), polls: 0, traces: {},
     subscriptions: { writer: "openmerit", subscriptions: [
       { provider: "chatgpt", name: "ChatGPT", connected: false, connectedAt: null, problem: null, signIn: null },
     ] },
@@ -330,7 +333,7 @@ function advance(job: JobView, task: Task | undefined, since: number, now = Date
 const REVIEW_MS = 5000;
 function reviewed(item: Repo, now = Date.now()): Repo {
   if (item.review.status !== "reviewing" || now - Date.parse(item.review.requestedAt) < REVIEW_MS) return item;
-  item.review = { ...item.review, status: "done", finishedAt: new Date(now).toISOString(), result: item.review.result ?? repoReview({ files: 31, bytes: 410_000, durationMs: 3100, modelCalls: [call("src/index.ts", 9, "openai/gpt-5-mini", "openai/gpt-5-mini")] }) };
+  item.review = { ...item.review, status: "done", finishedAt: new Date(now).toISOString(), result: item.review.result ?? repoReview({ files: 31, bytes: 410_000, durationMs: 3100, modelCalls: [call("src/sentiment.ts", 6, "openai/gpt-5-mini", "openai/gpt-5-mini")] }) };
   return item;
 }
 
@@ -360,6 +363,7 @@ export function createFakeApi(options: { appUrl?: string } = {}): (request: Requ
     let match: RegExpExecArray | null;
     let more = extras.get(name);
     if (!more) extras.set(name, more = extra(name));
+    const own = more;
     // The member's subscription: a ChatGPT code counts as entered on the second check.
     const subs = more.subscriptions, sub = (provider: string) => subs.subscriptions.find((item) => item.provider === provider)!;
     const connect = (provider: string) => Object.assign(sub(provider), { connected: true, connectedAt: new Date().toISOString(), signIn: null });
@@ -618,7 +622,31 @@ export function createFakeApi(options: { appUrl?: string } = {}): (request: Requ
       return json(200, { deleted: true, jobs: gone.length });
     }
     if (path === "/api/tasks/deleted" && method === "GET") return json(200, state.deleted);
-    if (path === "/api/traces" && method === "GET") return json(200, { calls: 1284 });
+    if (path === "/api/traces" || path === "/api/ingest-keys" || path.startsWith("/api/ingest-keys/")) {
+      const projectId = request.headers.get("x-openmerit-project")?.trim() || "default";
+      const traces = own.traces[projectId] ??= { keys: [], base: name === "tonic" || name === "neworg" || projectId !== "default" ? 0 : 1284 };
+      const sent = (key: IngestKey) => Math.max(0, Math.floor((Date.now() - Date.parse(key.createdAt) - 4000) / 1000 * 9));
+      if (path === "/api/traces" && method === "GET") return json(200, { calls: traces.keys.reduce((sum, key) => sum + sent(key), traces.base) });
+      if (path === "/api/ingest-keys" && method === "GET") return json(200, traces.keys);
+      if (path === "/api/ingest-keys" && method === "POST") {
+        const keyName = typeof input?.name === "string" ? input.name.trim() : "";
+        if (!keyName || keyName.length > 100 || /[\u0000-\u001f\u007f]/.test(keyName)) return error(400, "name must be 1 to 100 characters on one line, such as the app or environment that sends with the key.");
+        if (state.me.plan.status !== "active" && state.me.plan.status !== "trialing") return error(402, `${state.me.account.name ?? "This organization"} has no active OpenMerit plan, which traces need. Subscribe at ${options.appUrl ?? ""}/plan/.`);
+        const key = `om_ingest_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 14)}`;
+        const made: IngestKey = { id: `ik_${Math.random().toString(36).slice(2, 8)}`, name: keyName, last4: key.slice(-4), createdBy: state.me.user.id, createdAt: new Date().toISOString() };
+        traces.keys.push(made);
+        return json(201, { ...made, key });
+      }
+      if ((match = /^\/api\/ingest-keys\/([\w-]+)$/.exec(path)) && method === "DELETE") {
+        if (denied) return denied;
+        const gone = traces.keys.find((key) => key.id === match![1]);
+        if (!gone) return error(404, "No such ingest key in this project.");
+        // Its calls stay stored; it sends no more.
+        traces.base += sent(gone);
+        traces.keys = traces.keys.filter((key) => key !== gone);
+        return json(200, { revoked: true });
+      }
+    }
 
     // Evals, as the cloud app keeps them: the accepted one, and a draft under review that pauses the task's runs.
     const evalView = (id: string): EvalView => {
