@@ -43,6 +43,8 @@ export interface Limits {
   reviewsPerHour: number;
   /** Most a repository review's model calls may cost on OpenMerit's OpenRouter key; the review stops there. */
   reviewBudgetUsd: number;
+  /** Calls and tool executions the OTLP endpoint takes per account and UTC day; past it, 429 until the next day. */
+  traceCallsPerDay: number;
   /** Longest a repository review's model calls may take, after the clone. */
   reviewMinutes: number;
 }
@@ -154,6 +156,7 @@ export function loadConfig(env: Env = process.env): Config {
       reviewsPerHour: number(env.OPENMERIT_REVIEWS_PER_HOUR, 20),
       reviewBudgetUsd: number(env.OPENMERIT_REVIEW_BUDGET_USD, 2),
       reviewMinutes: number(env.OPENMERIT_REVIEW_MINUTES, 15),
+      traceCallsPerDay: number(env.OPENMERIT_TRACE_CALLS_PER_DAY, 100_000),
     },
     github: {
       apiUrl: (env.OPENMERIT_GITHUB_API_URL || "https://api.github.com").replace(/\/$/, ""),

@@ -9,17 +9,18 @@ import type { AddressInfo } from "node:net";
 import { loadConfig, type Config } from "./config.ts";
 import { serve, type Handler } from "./http.ts";
 import { handleFeedback, handleOtlp, MAX_OTLP_BYTES, tracesFrom, type OpenTraces } from "./ingest.ts";
+import { traceLimits, type TraceLimits } from "./trace-limits.ts";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** The ingest routes, and /health, which a load balancer checks. Any other path is not here. */
-export function ingestHandler(traces: OpenTraces): Handler {
+export function ingestHandler(traces: OpenTraces, limits: TraceLimits): Handler {
   return async request => {
     const path = new URL(request.url).pathname;
     try {
       if (path === "/health") return json(200, { ok: true, role: "ingest" });
-      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, traces);
-      if (path === "/api/feedback") return await handleFeedback(request, traces);
+      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, traces, limits);
+      if (path === "/api/feedback") return await handleFeedback(request, traces, limits);
       return json(404, { error: "This is OpenMerit's ingest process: it takes only /api/otlp/v1/traces and /api/feedback." });
     } catch (error) {
       console.error(`${request.method} ${path} failed:`, error);
@@ -37,7 +38,7 @@ export async function startIngest(config: Config): Promise<{ server: Server; url
   if (!traces) throw new Error("The configuration names no trace store.");
   // Opened now, so a wrong URL or a database that is down shows at start, not on the first export.
   const open = await traces();
-  const server = await serve(ingestHandler(traces), config.port, config.host, MAX_OTLP_BYTES);
+  const server = await serve(ingestHandler(traces, traceLimits(config)), config.port, config.host, MAX_OTLP_BYTES);
   // Requests under way finish, for up to ten seconds, so one stalled upload cannot hold a stop; then the database closes.
   const close = async () => {
     const closed = new Promise<void>(resolve => server.close(() => resolve()));

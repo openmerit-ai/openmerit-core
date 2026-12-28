@@ -18,6 +18,7 @@ import { TOOLS } from "./tools.ts";
 import { captures } from "./captures.ts";
 import { createIngestKey, ingestKeyNameProblem, ingestKeys, type OpenTraces } from "./ingest.ts";
 import { importTool } from "./imports.ts";
+import { planRefused, traceLimits } from "./trace-limits.ts";
 import { redact } from "./engine.ts";
 
 export const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -399,13 +400,17 @@ async function callTool(deps: McpDeps, identity: Identity, name: string, args: J
     if (!project) return { text: `No project ${named} in this account. Its projects: ${projects.map(item => item.name).join(", ")}.`, data: {}, isError: true };
     const traces = await deps.traces(), scope = { accountId: identity.accountId, projectId: project.id }, otlpEndpoint = `${deps.config.publicUrl}/api/otlp/v1/traces`;
     if (name === "openmerit_captures") return captures(traces.store, scope, project.name, args);
-    if (name === "openmerit_import") return importTool(traces, scope, project.name, args, identity.userId, { key: () => deps.config.keyEncryptionKey, allowPrivate: deps.config.allowPrivateEndpoints });
+    // Hosted, an import syncs only for an account with an active plan, which syncImport checks.
+    if (name === "openmerit_import") return importTool(traces, scope, project.name, args, identity.userId, { key: () => deps.config.keyEncryptionKey, allowPrivate: deps.config.allowPrivateEndpoints, plan: traceLimits(deps.config).plan });
     if (args.name === undefined) {
       const keys = await ingestKeys(traces, scope);
       return { text: keys.length ? `${project.name} has ${keys.length} ingest key${keys.length === 1 ? "" : "s"}:\n${keys.map(item => `- ${item.name} [${item.id}], ending ${item.last4}, made ${item.createdAt.slice(0, 10)}`).join("\n")}` : `${project.name} has no ingest keys. Call openmerit_ingest_key with a name to make one.`, data: { keys, otlpEndpoint } };
     }
     const problem = ingestKeyNameProblem(args.name);
     if (problem) return { text: problem, data: {}, isError: true };
+    // Hosted, a key is made only for an account with an active plan.
+    const refused = await planRefused(traces.database, identity.accountId, traceLimits(deps.config), (await account.info()).plan);
+    if (refused) return { text: refused, data: { status: "no_plan" }, isError: true };
     const made = await createIngestKey(traces, scope, String(args.name), identity.userId);
     return {
       text: `Made the ingest key ${made.name} [${made.id}] for ${project.name}: ${made.key}\nIt is shown only here. Put it where the application keeps its secrets, never in code, and set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${otlpEndpoint} and OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <key>" for its OpenTelemetry exporter.`,

@@ -21,6 +21,7 @@ import type { Case, TaskBundle } from "../ranking/index.ts";
 import { isSubscriptionProvider } from "./subscriptions.ts";
 import { createIngestKey, ingestKeyNameProblem, ingestKeys, revokeIngestKey, revokeIngestKeys } from "./ingest.ts";
 import { removeImports } from "./imports.ts";
+import { planRefused, traceLimits } from "./trace-limits.ts";
 import type { EndpointKind } from "../ranking/index.ts";
 
 type Json = Record<string, unknown>;
@@ -268,6 +269,8 @@ export function apiRoutes(deps: AppDeps) {
       if (path === "/api/ingest-keys" && method === "POST") {
         const name = (await body(request))?.name, problem = ingestKeyNameProblem(name);
         if (problem) return error(400, problem);
+        const refused = await planRefused(traces.database, who.accountId, traceLimits(deps.config), (await account.info()).plan);
+        if (refused) return error(402, refused);
         return json(201, await createIngestKey(traces, scope, String(name), who.userId));
       }
       if ((match = /^\/api\/ingest-keys\/([\w-]+)$/.exec(path)) && method === "DELETE") {
