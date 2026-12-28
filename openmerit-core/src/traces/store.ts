@@ -136,6 +136,14 @@ export interface TraceStore {
    * row by row.
    */
   expire(now?: Date): Promise<{ content: string[]; metadata: string[] }>;
+  /** How many model calls and tool executions the project holds. */
+  count(scope: Scope): Promise<number>;
+  /**
+   * Deletes every span, its content and the feedback of the project, or of the whole account without
+   * `projectId`, a partition at a time: each statement holds its locks briefly, and one that fails is
+   * retried by calling it again, which carries on from what is left.
+   */
+  forget(scope: { accountId: string; projectId?: string }): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -617,6 +625,19 @@ export async function traceStore(database: Database, options: { retention?: Rete
       await database.query("DELETE FROM openmerit.feedback WHERE time < $1::timestamptz", [`${oldest}T00:00:00Z`]);
       await database.query("UPDATE openmerit.feedback SET feedback = feedback - 'comment' - 'editedText' WHERE time < $1::timestamptz AND (feedback ? 'comment' OR feedback ? 'editedText')", [`${oldestContent}T00:00:00Z`]);
       return dropped;
+    },
+
+    async count(scope) {
+      const [row] = await database.query<{ n: string | number }>("SELECT count(*) AS n FROM openmerit.spans WHERE account_id = $1 AND project_id = $2", [scope.accountId, scope.projectId]);
+      return Number(row?.n ?? 0);
+    },
+
+    async forget({ accountId, projectId }) {
+      const tables = await database.query<{ name: string }>(`SELECT c.relname AS name FROM pg_inherits i
+        JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = p.relnamespace
+        WHERE n.nspname = 'openmerit' AND p.relname IN ('spans', 'content') ORDER BY c.relname`);
+      const where = projectId === undefined ? "account_id = $1" : "account_id = $1 AND project_id = $2", params = projectId === undefined ? [accountId] : [accountId, projectId];
+      for (const { name } of [...tables, { name: "shared" }, { name: "feedback" }]) await database.query(`DELETE FROM openmerit.${name} WHERE ${where}`, params);
     },
 
     close: () => database.close(),
