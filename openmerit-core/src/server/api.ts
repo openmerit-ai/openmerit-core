@@ -21,6 +21,7 @@ import type { Case, TaskBundle } from "../ranking/index.ts";
 import { isSubscriptionProvider } from "./subscriptions.ts";
 import { createIngestKey, ingestKeyNameProblem, ingestKeys, revokeIngestKey, revokeIngestKeys } from "./ingest.ts";
 import { removeImports } from "./imports.ts";
+import { forgetAccount, planRefused, traceLimits } from "./trace-limits.ts";
 import type { EndpointKind } from "../ranking/index.ts";
 
 type Json = Record<string, unknown>;
@@ -239,12 +240,17 @@ export function apiRoutes(deps: AppDeps) {
     }
     if ((match = /^\/api\/projects\/([\w-]+)$/.exec(path)) && method === "DELETE") {
       const denied = admin(); if (denied) return denied;
-      const deleted = await account.deleteProject(match[1]!);
-      if (deleted.ok && deps.traces) {
-        const traces = await deps.traces(), scope = { accountId: who.accountId, projectId: match[1]! };
+      // Its traces go first, while the project can still be deleted again: a delete that fails partway is retried, not orphaned.
+      const id = match[1]!, deletable = id !== DEFAULT_PROJECT && (await account.projects()).some(item => item.id === id && !item.tasks);
+      const traces = deletable && deps.traces ? await deps.traces() : null, scope = { accountId: who.accountId, projectId: id };
+      if (traces) {
         await revokeIngestKeys(traces, scope);
         await removeImports(traces, scope);
+        await traces.store.forget(scope);
       }
+      const deleted = await account.deleteProject(id);
+      // Again, for spans a request or sync already under way wrote after the first pass.
+      if (deleted.ok && traces) await traces.store.forget(scope);
       return deleted.ok ? json(200, { deleted: true }) : error(deleted.status, deleted.error);
     }
 
@@ -259,6 +265,11 @@ export function apiRoutes(deps: AppDeps) {
       return json(202, heldReply(config, view));
     };
 
+    // How many model calls and tool executions the project's trace store holds, for Your data. 503 where the server keeps no traces.
+    if (path === "/api/traces" && method === "GET") {
+      if (!deps.traces) return error(503, "This server keeps no traces.");
+      return json(200, { calls: await (await deps.traces()).store.count({ accountId: who.accountId, projectId }) });
+    }
     // The project's ingest keys, which its applications' OpenTelemetry exporters send traces with. A new key is shown once.
     if (path === "/api/ingest-keys" || /^\/api\/ingest-keys\/[\w-]+$/.test(path)) {
       if (!deps.traces) return error(503, "This server keeps no traces: set OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.");
@@ -268,6 +279,8 @@ export function apiRoutes(deps: AppDeps) {
       if (path === "/api/ingest-keys" && method === "POST") {
         const name = (await body(request))?.name, problem = ingestKeyNameProblem(name);
         if (problem) return error(400, problem);
+        const refused = await planRefused(traces.database, who.accountId, traceLimits(deps.config), (await account.info()).plan);
+        if (refused) return error(402, refused);
         return json(201, await createIngestKey(traces, scope, String(name), who.userId));
       }
       if ((match = /^\/api\/ingest-keys\/([\w-]+)$/.exec(path)) && method === "DELETE") {
@@ -593,18 +606,22 @@ export function apiRoutes(deps: AppDeps) {
     }
     if (path === "/api/account" && method === "DELETE") {
       const denied = admin() ?? recent(who); if (denied) return denied;
-      const held = await hold("Delete everything in this account", ["Every task, eval, run, guardrail, endpoint and key. This cannot be undone"], null, "reverify"); if (held) return held;
+      const held = await hold("Delete everything in this account", ["Every task, eval, run, guardrail, endpoint, trace, import and key. This cannot be undone"], null, "reverify"); if (held) return held;
       // First, so a trace database that is down stops the delete before anything is gone.
       if (deps.traces) {
         const traces = await deps.traces();
         await revokeIngestKeys(traces, { accountId: who.accountId });
         await removeImports(traces, { accountId: who.accountId });
+        await traces.store.forget({ accountId: who.accountId });
+        await forgetAccount(traces.database, who.accountId);
       }
       const [tasks, jobs] = await Promise.all([account.tasks(), account.jobs({ limit: 100_000 })]);
       await client.catalogue.getOrCreate(["global"]).unsubscribe({ accountId: who.accountId });
       for (const job of jobs) await client.job.get([job.id]).destroy().catch(() => null);
       for (const task of tasks) await client.task.get([who.accountId, task.id]).destroy().catch(() => null);
       await account.destroy();
+      // Again, for spans a request or sync already under way wrote after the first pass.
+      if (deps.traces) await (await deps.traces()).store.forget({ accountId: who.accountId });
       return json(200, { deleted: true, tasks: tasks.length, jobs: jobs.length });
     }
     return null;

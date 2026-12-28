@@ -51,6 +51,24 @@ function suite(driver: string, open: () => Promise<Database>, concurrent = true)
   after(() => shared.close());
   const store = (day = TODAY) => traceStore(shared, { now: clock(day) });
 
+  test(`${driver}: forgetting a project deletes only its spans, content and feedback, and forgetting the account the rest`, async () => {
+    const traces = await store(), mine = scope(), other = { ...mine, projectId: "other" }, someoneElse = scope();
+    const feedback = (id: string) => [{ id, callId: "a", kind: "explicit" as const, name: "thumbs", value: true, time: `${TODAY}T09:01:00.000Z` }];
+    for (const where of [mine, other, someoneElse]) {
+      await traces.write(where, [call("a", `${TODAY}T09:00:00.000Z`), lookup]);
+      await traces.addFeedback(where, feedback(`f-${where.projectId}`));
+    }
+    const left = async (where: Scope) => [(await traces.calls(where)).length, (await traces.span(where, "tool-1")) ? 1 : 0, (await traces.feedback(where, { calls: ["a"] })).length];
+    assert.deepEqual([await traces.count(mine), await traces.count(other)], [2, 2], "a count holds the project's calls and tool executions");
+    await traces.forget(other);
+    assert.deepEqual([await left(mine), await left(other), await left(someoneElse)], [[1, 1, 1], [0, 0, 0], [1, 1, 1]]);
+    assert.deepEqual([await traces.count(mine), await traces.count(other)], [2, 0]);
+    await traces.forget({ accountId: mine.accountId });
+    assert.deepEqual([await left(mine), await left(someoneElse)], [[0, 0, 0], [1, 1, 1]]);
+    const counts = await shared.query<{ n: string | number }>("SELECT (SELECT count(*) FROM openmerit.content WHERE account_id = $1) + (SELECT count(*) FROM openmerit.shared WHERE account_id = $1) AS n", [mine.accountId]);
+    assert.equal(Number(counts[0]!.n), 0, "no content or shared content is left behind");
+  });
+
   test(`${driver}: a span is read back as it was written, and a stored call can be replayed`, async () => {
     const traces = await store(), mine = scope();
     const schema = { type: "object", properties: { zipcode: { type: "string" }, city: { type: "string" }, a: { type: "number" } } };
