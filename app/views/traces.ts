@@ -12,7 +12,12 @@ interface Data { keys: IngestKey[]; records: number | null }
 // A key is shown once, right after it is made; the page keeps it until it is left or reloaded.
 let revealed: (IngestKey & { key: string }) | null = null;
 let countTimer: ReturnType<typeof setTimeout> | undefined;
-const COUNT_POLL_MS = 3000;
+// Each look counts every record the project holds, which grows to millions on a busy project. So the page
+// looks only while it is visible, and every 30 seconds, except while the count is still small: no records
+// yet, or a key made in the last 5 minutes, when the first calls are arriving.
+const SLOW_POLL_MS = 30_000, FAST_POLL_MS = 3000, NEW_KEY_MS = 5 * 60_000;
+export const pollDelay = (records: number, keys: IngestKey[], now = Date.now()): number =>
+  records === 0 || keys.some((key) => now - Date.parse(key.createdAt) < NEW_KEY_MS) ? FAST_POLL_MS : SLOW_POLL_MS;
 
 // As the server checks: on openmerit.ai, ingest keys need a plan Stripe says is active or trialing.
 const paid = (me: Pick<Me, "mode" | "plan">): boolean => me.mode === "self-hosted" || me.plan.status === "active" || me.plan.status === "trialing";
@@ -36,20 +41,24 @@ export const tracesView: View<Data> = {
     return { keys, records };
   },
   bind(root, { api }, { keys, records }) {
-    // While a key exists, the count looks again every few seconds, so the first calls show as they arrive.
+    // While a key exists, the count looks again, so the first calls show as they arrive.
     clearTimeout(countTimer);
     if (records === null || !keys.length) return;
+    let calls = records;
     const tick = async () => {
       if (!root.isConnected) return;
-      const count = root.querySelector<HTMLElement>("[data-records]");
-      const calls = await api.get<{ calls: number }>("/api/traces").then((answer) => answer.calls, () => null);
-      if (count && calls !== null) {
-        count.textContent = calls.toLocaleString("en-US");
-        root.querySelector<HTMLElement>("[data-records-note]")!.textContent = calls ? "Arriving now. Scout measures models on these calls." : "Waiting for the first call. It shows here a few seconds after the application sends it.";
+      if (document.visibilityState === "visible") {
+        const next = await api.get<{ calls: number }>("/api/traces").then((answer) => answer.calls, () => null);
+        const count = root.querySelector<HTMLElement>("[data-records]"), note = root.querySelector<HTMLElement>("[data-records-note]");
+        if (next !== null && count && note) {
+          calls = next;
+          count.textContent = calls.toLocaleString("en-US");
+          note.textContent = calls ? "Arriving now. Scout measures models on these calls." : "Waiting for the first call. It shows here a few seconds after the application sends it.";
+        }
       }
-      countTimer = setTimeout(() => void tick(), COUNT_POLL_MS);
+      if (root.isConnected) countTimer = setTimeout(() => void tick(), pollDelay(calls, keys));
     };
-    countTimer = setTimeout(() => void tick(), COUNT_POLL_MS);
+    countTimer = setTimeout(() => void tick(), pollDelay(calls, keys));
   },
   render({ keys, records }, { me }) {
     const admin = me.role === "admin";

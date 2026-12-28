@@ -11,7 +11,7 @@ import { planView } from "../views/plan.ts";
 import { grading, runView } from "../views/run.ts";
 import { runsView } from "../views/runs.ts";
 import { tasksView } from "../views/tasks.ts";
-import { tracesView } from "../views/traces.ts";
+import { pollDelay, tracesView } from "../views/traces.ts";
 import type { EvalDraft, EvalView, GitHubAccess, IngestKey, Repo, TaskDetail } from "../api.ts";
 
 // The pages render what the cloud app returns, as served by the local fake of its /api/*.
@@ -447,4 +447,10 @@ test("Traces makes ingest keys only on a plan, waits for the first call once a k
   assert.doesNotMatch(waiting, /Traces need an active plan/);
 
   assert.match(text(tracesView.render({ keys: [], records: null }, page(me))), /This server keeps no traces/);
+
+  // Each look counts every record, so a project with records and only older keys is looked at every 30 seconds.
+  const now = Date.parse("2026-12-28T12:00:00Z"), key = (minutesAgo: number): IngestKey => ({ id: "ik_1", name: "prod", last4: "abcd", createdBy: "u", createdAt: new Date(now - minutesAgo * 60_000).toISOString() });
+  assert.equal(pollDelay(0, [key(600)], now), 3000);
+  assert.equal(pollDelay(5_000_000, [key(4)], now), 3000);
+  assert.equal(pollDelay(5_000_000, [key(6)], now), 30_000);
 });
