@@ -618,6 +618,7 @@ export function createFakeApi(options: { appUrl?: string } = {}): (request: Requ
       return json(200, { deleted: true, jobs: gone.length });
     }
     if (path === "/api/tasks/deleted" && method === "GET") return json(200, state.deleted);
+    if (path === "/api/traces" && method === "GET") return json(200, { calls: 1284 });
 
     // Evals, as the cloud app keeps them: the accepted one, and a draft under review that pauses the task's runs.
     const evalView = (id: string): EvalView => {

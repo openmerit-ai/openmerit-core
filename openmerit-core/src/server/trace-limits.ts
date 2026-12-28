@@ -43,6 +43,12 @@ export async function planRefused(database: Database, accountId: string, limits:
   return isActive(plan) ? null : unpaid(limits.plan);
 }
 
+/** Deletes the account's plan record and call counts, for an account that is deleted. */
+export async function forgetAccount(database: Database, accountId: string): Promise<void> {
+  await database.query("DELETE FROM openmerit.paid_accounts WHERE account_id = $1", [accountId]);
+  await database.query("DELETE FROM openmerit.daily_calls WHERE account_id = $1", [accountId]);
+}
+
 export async function hasPlan(database: Database, accountId: string): Promise<boolean> {
   return (await database.query("SELECT 1 FROM openmerit.paid_accounts WHERE account_id = $1 AND until > now()", [accountId])).length > 0;
 }

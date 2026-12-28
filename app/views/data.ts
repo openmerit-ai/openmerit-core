@@ -3,15 +3,17 @@ import { ago, html, plural } from "../html.ts";
 import type { View } from "../view.ts";
 import { header } from "./common.ts";
 
-interface Data { tasks: Task[]; runs: Run[]; endpoints: Endpoint[]; repos: Repo[]; deleted: DeletedTask[] }
+/** traces: the project's stored model calls, or null where the server keeps no traces. */
+interface Data { tasks: Task[]; runs: Run[]; endpoints: Endpoint[]; repos: Repo[]; deleted: DeletedTask[]; traces: number | null }
 
 export const dataView: View<Data> = {
   async load({ api }) {
-    // The deletion log is extra: the page still shows without it.
-    const [tasks, runs, endpoints, repos, deleted] = await Promise.all([api.get<Task[]>("/api/tasks"), api.get<Run[]>("/api/runs"), api.get<Endpoint[]>("/api/endpoints"), api.get<Repo[]>("/api/repos"), api.get<DeletedTask[]>("/api/tasks/deleted").catch((): DeletedTask[] => [])]);
-    return { tasks, runs, endpoints, repos, deleted };
+    // The deletion log and the trace count are extra: the page still shows without them.
+    const [tasks, runs, endpoints, repos, deleted, traces] = await Promise.all([api.get<Task[]>("/api/tasks"), api.get<Run[]>("/api/runs"), api.get<Endpoint[]>("/api/endpoints"), api.get<Repo[]>("/api/repos"), api.get<DeletedTask[]>("/api/tasks/deleted").catch((): DeletedTask[] => []),
+      api.get<{ calls: number }>("/api/traces").then((answer) => answer.calls, (): null => null)]);
+    return { tasks, runs, endpoints, repos, deleted, traces };
   },
-  render({ tasks, runs, endpoints, repos, deleted }, { me }) {
+  render({ tasks, runs, endpoints, repos, deleted, traces }, { me }) {
     const keys = endpoints.filter((endpoint) => !endpoint.builtIn).length;
     const admin = me.role === "admin";
     const count = (id: string) => runs.filter((run) => run.taskId === id).length;
@@ -23,6 +25,7 @@ export const dataView: View<Data> = {
         <div class="row"><span>Evals and results<span class="sub">Each task's eval, every version of its cases and what the judge checks, and each model's score per case. Cases can hold real inputs from your examples, with secrets redacted. A run you grade also keeps the answers it showed you, up to 12 a round with secrets redacted, and your grades and notes</span></span><span style="white-space: nowrap">${plural(runs.length, "run")}</span></div>
         <div class="row"><span>Endpoint keys<span class="sub">Keys you added on Project settings, stored encrypted and never shown again</span></span><span style="white-space: nowrap">${plural(keys, "key")}</span></div>
         <div class="row"><span>Repositories<span class="sub">The GitHub repositories added to this project, with where each model call is, the model it names, and the task specs and draft evals a review wrote, which quote the prompts, tool schemas and examples they came from. OpenMerit copies the code only for a review and deletes the copy when the review ends. A repository added through a GitHub connection stores no token. Tokens are stored encrypted and never shown again</span></span><span style="white-space: nowrap">${plural(repos.length, "repository", "repositories")}</span></div>
+        ${traces === null ? "" : html`<div class="row"><span>Traces<span class="sub">One record per model call or tool execution your applications sent with an ingest key, or that an import copied from Langfuse or Braintrust, with feedback on them. Prompts, answers and the provider's raw request and response are kept for 90 days, with secrets redacted; model, tokens, cost and timing for 13 months. Deleting the project or the account deletes them</span></span><span style="white-space: nowrap">${plural(traces, "record")}</span></div>`}
       </div>
     </section>
     <section aria-labelledby="where">
@@ -34,8 +37,8 @@ export const dataView: View<Data> = {
     <section aria-labelledby="control">
       <h2 id="control">Export or Delete</h2>
       <div class="card">
-        <div class="row"><span>Export<span class="sub">Every task, test case, run and setting for ${me.account.name} as JSON. Keys and repository tokens are not included.</span></span><button class="btn" type="button" data-action="export">Export</button></div>
-        <div class="row"><span>Delete everything<span class="sub">Deletes every task, test case, run, guardrail, endpoint, repository, eval draft, key and token for ${me.account.name}. Run pages and public links stop loading. This cannot be undone.</span></span>${admin ? html`<button class="btn danger" type="button" data-action="delete">Delete all data</button>` : html`<span class="sub">Admins only</span>`}</div>
+        <div class="row"><span>Export<span class="sub">Every task, test case, run and setting for ${me.account.name} as JSON. Keys, repository tokens and traces are not included.</span></span><button class="btn" type="button" data-action="export">Export</button></div>
+        <div class="row"><span>Delete everything<span class="sub">Deletes every task, test case, run, guardrail, endpoint, repository, eval draft, trace, import, key and token for ${me.account.name}. Run pages and public links stop loading. This cannot be undone.</span></span>${admin ? html`<button class="btn danger" type="button" data-action="delete">Delete all data</button>` : html`<span class="sub">Admins only</span>`}</div>
       </div>
     </section>
     ${tasks.length ? html`<section aria-labelledby="delete-task">
@@ -86,7 +89,7 @@ export const dataView: View<Data> = {
     async delete(_target, _data, { api, me, confirm, go }) {
       const ok = await confirm({
         title: `Delete everything for ${me.account.name}?`,
-        body: "Every task, test case, run, guardrail, endpoint, repository, eval draft, key and token is deleted and cannot be restored.",
+        body: "Every task, test case, run, guardrail, endpoint, repository, eval draft, trace, import, key and token is deleted and cannot be restored.",
         confirm: "Delete everything", danger: true, typeToConfirm: me.account.name,
       });
       if (!ok) return;
