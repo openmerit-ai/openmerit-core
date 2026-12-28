@@ -92,14 +92,15 @@ export const COMMAND_HELP: Record<string, string> = {
   ].join("\n\n"),
   server: [
     "Run the self-hosted OpenMerit server (the one openmerit.ai runs) on 127.0.0.1.",
-    usage("openmerit server [start|status|stop|link] [flags]"),
+    usage("openmerit server [start|status|stop|link|ingest] [flags]"),
     section("Commands", [
       ["start", "Start it in the background and print a sign-in link for its web app"],
       ["status", "Show whether it runs (the default)"],
       ["stop", "Stop it"],
       ["link", "Print a new one-time sign-in link for its web app"],
+      ["ingest", "Run only the trace and feedback endpoints, in the foreground, writing to the Postgres OPENMERIT_CAPTURE_DATABASE_URL names"],
     ]),
-    section("Flags", [["--port <n>", "Port for start (default 7330; its engine also takes the port + 1, + 2, + 3 and + 11)"]]),
+    section("Flags", [["--port <n>", "Port for start (default 7330; its engine also takes the port + 1, + 2, + 3 and + 11), or for ingest (default 7340)"]]),
   ].join("\n\n"),
   mcp: [
     "Serve the server's tools as a stdio MCP server for Claude Code, Codex and other\nclients, forwarded to the server the CLI uses. `openmerit setup` registers it.",

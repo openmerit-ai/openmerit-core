@@ -1,6 +1,7 @@
 // `openmerit server`: starts, stops and reports the self-hosted OpenMerit server, the same server
 // openmerit.ai runs (src/server), on this machine. It runs in the background with its state, token,
-// log and pid in ~/.openmerit/server, and serves the web app, /api and /mcp on 127.0.0.1.
+// log and pid in ~/.openmerit/server, and serves the web app, /api and /mcp on 127.0.0.1. `openmerit server
+// ingest` runs the trace endpoint on its own, in the foreground, beside a server that shares its Postgres.
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +12,8 @@ type Env = Record<string, string | undefined>;
 interface ServerInfo { pid: number; port: number; url: string; startedAt: string }
 
 export const DEFAULT_PORT = 7330;
+/** The ingest process's port, clear of the ports the server and its engine take. */
+export const DEFAULT_INGEST_PORT = 7340;
 const dataDir = (env: Env) => env.OPENMERIT_DATA_DIR || join(openmeritHome(env), "server");
 const infoFile = (env: Env) => join(dataDir(env), "server.json");
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -40,12 +43,12 @@ async function signInLink(env: Env, info: ServerInfo): Promise<string> {
 }
 
 /** The server's entry point beside this file: dist/server/server.js installed, src/server/server.ts from source. */
-const entry = () => fileURLToPath(new URL(`./server/server.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url));
+const entry = (name = "server") => fileURLToPath(new URL(`./server/${name}.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url));
 
 export async function serverCommand(args: string[], log: (line: string) => void, env: Env = process.env): Promise<void> {
   const [action = "status", ...rest] = args;
   const portAt = rest.indexOf("--port");
-  const port = portAt >= 0 ? Number(rest[portAt + 1]) : Number(env.OPENMERIT_PORT ?? DEFAULT_PORT);
+  const port = portAt >= 0 ? Number(rest[portAt + 1]) : action === "ingest" ? DEFAULT_INGEST_PORT : Number(env.OPENMERIT_PORT ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65_524) throw new Error("--port is a port number, such as 7330.");
   const dir = dataDir(env);
 
@@ -68,7 +71,17 @@ export async function serverCommand(args: string[], log: (line: string) => void,
     if (!info) throw new Error("The OpenMerit server is not running: start it with `openmerit server start`.");
     return void process.stdout.write(`${await signInLink(env, info)}\n`);
   }
-  if (action !== "start") throw new Error(`Unknown server command "${action}". Use start, stop, status or link.`);
+  if (action === "ingest") {
+    if (!env.OPENMERIT_CAPTURE_DATABASE_URL) throw new Error("openmerit server ingest writes to the Postgres the server reads its traces from: set OPENMERIT_CAPTURE_DATABASE_URL for both. Without one, the server takes traces itself.");
+    // In the foreground, as a container or a process manager runs it; it stops with Ctrl-C or SIGTERM.
+    const child = spawn(process.execPath, [entry("ingest-server")], { stdio: "inherit", env: { ...env, OPENMERIT_MODE: "self-hosted", PORT: String(port) } });
+    let forwarded = false;
+    for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { forwarded = true; child.kill(signal); });
+    const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => { child.on("exit", (...ended) => resolve(ended)); child.on("error", reject); });
+    if (code || (signal && !forwarded)) throw new Error(`The ingest process stopped (${code ? `exit ${code}` : `killed by ${signal}`}).`);
+    return;
+  }
+  if (action !== "start") throw new Error(`Unknown server command "${action}". Use start, stop, status, link or ingest.`);
 
   const found = await running(env);
   if (found) {

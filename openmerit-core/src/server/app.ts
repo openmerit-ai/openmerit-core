@@ -3,13 +3,14 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createClient } from "rivetkit/client";
 import { apiRoutes, cors } from "./api.ts";
 import { LocalAuth, SESSION_COOKIE, type Auth } from "./auth.ts";
 import { planUpdate, type Billing } from "./billing.ts";
 import type { Config } from "./config.ts";
+import { serve, type Handler } from "./http.ts";
 import { handleFeedback, handleOtlp, tracesFrom, type OpenTraces } from "./ingest.ts";
 import { handleMcp } from "./mcp.ts";
 import { createRegistry, type AppClient, type Registry } from "./registry.ts";
@@ -17,7 +18,6 @@ import { bundledCatalogue, setServices, type Services } from "./services.ts";
 
 /** `traces`: the trace store; the one `config.traces` names when absent, and none when null. */
 export interface AppDeps { client: AppClient; auth: Auth | null; billing: Billing | null; config: Config; traces?: OpenTraces | null }
-export type Handler = (request: Request) => Promise<Response>;
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
@@ -129,22 +129,6 @@ export function createHandler(given: AppDeps): Handler {
       return json(500, { error: "OpenMerit hit an internal error. Try again." }, path.startsWith("/api/") ? cors(request, deps) : {});
     }
   };
-}
-
-/** Serves a fetch-style handler on node:http. */
-export function serve(handler: Handler, port: number, host?: string): Promise<Server> {
-  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const headers = new Headers();
-    for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-    const method = req.method ?? "GET";
-    const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url ?? "/"}`, { method, headers, ...(method === "GET" || method === "HEAD" ? {} : { body: Buffer.concat(chunks) }) });
-    const response = await handler(request);
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(Buffer.from(await response.arrayBuffer()));
-  });
-  return new Promise(resolve => server.listen(port, host, () => resolve(server)));
 }
 
 export interface StartOptions {
