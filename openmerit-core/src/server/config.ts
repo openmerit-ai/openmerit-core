@@ -85,8 +85,11 @@ export interface Config {
   /** Lets customer endpoints use http:// and private hosts. Tests only. */
   allowPrivateEndpoints: boolean;
   limits: Limits;
-  /** Models on OpenMerit's OpenRouter key that write a task's cases, judge text answers and review a repository's code. */
-  models: { caseWriter: string; judge: string; reviewer: string };
+  /**
+   * Models on OpenMerit's OpenRouter key that write a task's cases, judge text answers and review a repository's code.
+   * `secondJudge`, from another family than `judge`, compares answers on production calls when `judge`'s family is one being compared.
+   */
+  models: { caseWriter: string; judge: string; secondJudge: string; reviewer: string };
   /** GitHub's API and git host, the clone limits and the OpenMerit GitHub App (github.ts). */
   github: GitHubConfig;
   /** A job still queued or running this long without a job actor had its start fail, and is marked failed. */
@@ -173,7 +176,7 @@ export function loadConfig(env: Env = process.env): Config {
         apiUrl: env.OPENMERIT_CODEX_API_URL || null,
       },
     },
-    models: { caseWriter: env.OPENMERIT_CASE_WRITER_MODEL || "anthropic/claude-sonnet-5.5", judge: env.OPENMERIT_JUDGE_MODEL || "anthropic/claude-sonnet-5.5", reviewer: env.OPENMERIT_REVIEWER_MODEL || "anthropic/claude-sonnet-5.5" },
+    models: { caseWriter: env.OPENMERIT_CASE_WRITER_MODEL || "anthropic/claude-sonnet-5.5", judge: env.OPENMERIT_JUDGE_MODEL || "anthropic/claude-sonnet-5.5", secondJudge: env.OPENMERIT_SECOND_JUDGE_MODEL || "google/gemini-4-carbon", reviewer: env.OPENMERIT_REVIEWER_MODEL || "anthropic/claude-sonnet-5.5" },
     orphanAfterMs: number(env.OPENMERIT_ORPHAN_AFTER_MS, 2 * 60 * 1000),
     idleAfterMs: number(env.OPENMERIT_IDLE_DAYS, 30) * 24 * 60 * 60 * 1000,
     traces: env.OPENMERIT_CAPTURE_DATABASE_URL ? { databaseUrl: env.OPENMERIT_CAPTURE_DATABASE_URL } : mode === "self-hosted" ? { directory: join(dataDir, "traces") } : null,

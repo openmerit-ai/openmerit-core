@@ -80,7 +80,7 @@ export const pairwiseJudge: SelectionMethod = {
   id: ID,
   async select(input: SelectionInput): Promise<SelectionResult> {
     const { bench, current, key } = input;
-    const result: SelectionResult = { method: ID, outcome: "keep_current", pick: null, trials: [], unavailable: [], evidence: { inputs: input.inputs.length, screened: 0, confirmed: 0 }, spentUsd: 0, notes: [] };
+    const result: SelectionResult = { method: ID, outcome: "keep_current", pick: null, trials: [], unavailable: [], evidence: { inputs: input.inputs.length, screened: 0, confirmed: 0 }, currentCostPerInputUsd: null, stopped: null, spentUsd: 0, notes: [] };
     if (input.inputs.length < SCREEN_INPUTS + MIN_CONFIRM) {
       result.outcome = "too_few_inputs";
       result.notes.push(`Only ${input.inputs.length} stored inputs can be replayed; a screen and its confirm round need ${SCREEN_INPUTS + MIN_CONFIRM}.`);
@@ -108,11 +108,14 @@ export const pairwiseJudge: SelectionMethod = {
     // The current model's rerun of each input, sent once, and its verdict against production per judge.
     // Both are kept as promises, so inputs measured at once never send or judge the same thing twice.
     const reruns = new Map<string, Promise<Answer | null>>(), floor = new Map<string, Promise<Verdict | null>>();
+    let rerunUsd = 0, rerunCount = 0;
     const rerun = (item: Input): Promise<Answer | null> => {
       let known = reruns.get(item.id);
       if (!known) {
         known = bench.answer(item, current, `${key}/self/${item.id}`).then(attempt => {
           result.spentUsd += attempt.costUsd;
+          rerunUsd += attempt.costUsd; rerunCount += 1;
+          result.currentCostPerInputUsd = rerunUsd / rerunCount;
           if (!attempt.ok && attempt.unavailable) throw new Stop(`${current.model} cannot run these inputs again: ${attempt.reason}`);
           return attempt.ok ? attempt.answer : null;
         });
@@ -133,19 +136,21 @@ export const pairwiseJudge: SelectionMethod = {
 
     const round = async (candidate: Option, items: readonly Input[], stage: Trial["stage"]): Promise<Trial | { unavailable: string }> => {
       const judge = judgeFor(input.judges, [candidate, current]);
-      const trial: Trial = { candidate, stage, judge, passed: false, losses: 0, floor: 0, verdicts: [] };
-      let unavailable: string | null = null;
+      const trial: Trial = { candidate, stage, judge, passed: false, losses: 0, floor: 0, counted: 0, costPerInputUsd: null, verdicts: [] };
+      let unavailable: string | null = null, answerUsd = 0, sent = 0;
       const measured = await each(items, PARALLEL, async item => {
         if (unavailable !== null) return null;
         const tag = `${key}/${candidate.endpoint}/${candidate.model}/${stage}/${item.id}`;
         const attempt = await bench.answer(item, candidate, tag);
         result.spentUsd += attempt.costUsd;
+        answerUsd += attempt.costUsd; sent += 1;
         if (!attempt.ok && attempt.unavailable) { unavailable = attempt.reason; return null; }
         const outcome = attempt.ok ? await judged(item, attempt.answer, judge, tag) : { verdict: "failed" as const, reason: attempt.reason };
         const shown = attempt.ok && outcome.reason !== MATCHES ? { answer: clip([attempt.answer.text, ...attempt.answer.toolCalls.map(call => `[${call.name} ${call.arguments}]`)].join("\n")) } : {};
         return { item, outcome: { ...outcome, ...shown }, self: await selfVerdict(item, judge) };
       });
       if (unavailable !== null) return { unavailable };
+      trial.costPerInputUsd = sent ? answerUsd / sent : null;
       let contested = 0, unjudged = 0, counted = 0;
       for (const done of measured) {
         if (!done) continue;
@@ -158,6 +163,7 @@ export const pairwiseJudge: SelectionMethod = {
         if (done.outcome.verdict === "contested") contested += 1;
         if (done.outcome.verdict === "unjudged" || done.self === "unjudged") unjudged += 1;
       }
+      trial.counted = counted;
       trial.passed = counted > 0 && unjudged === 0 && contested <= counted * MAX_CONTESTED && trial.losses <= trial.floor;
       return trial;
     };
@@ -184,8 +190,8 @@ export const pairwiseJudge: SelectionMethod = {
         if (confirmed.passed) { result.outcome = "switch"; result.pick = candidate; break; }
       }
     } catch (error) {
-      if (error instanceof Stop) result.notes.push(error.message);
-      else if (budgetRefused(error)) result.notes.push(`Stopped before every candidate was tried: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof Stop) { result.stopped = "current_unavailable"; result.notes.push(error.message); }
+      else if (budgetRefused(error)) { result.stopped = "budget"; result.notes.push(`Stopped before every candidate was tried: ${error instanceof Error ? error.message : String(error)}`); }
       else throw error;
     }
     return result;

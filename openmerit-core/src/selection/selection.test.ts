@@ -49,7 +49,10 @@ test("a candidate passes when it loses no more inputs than the current model los
   const atFloor = await run(fakeBench({ "openai/gpt-5": ["in1"], "google/flash": ["in1"] }).bench, [cheap]);
   assert.equal(atFloor.outcome, "switch");
   assert.equal(atFloor.pick?.model, "google/flash");
-  assert.deepEqual(atFloor.trials.map(trial => [trial.stage, trial.losses, trial.floor]), [["screen", 1, 1], ["confirm", 0, 0]]);
+  assert.deepEqual(atFloor.trials.map(trial => [trial.stage, trial.losses, trial.floor, trial.counted]), [["screen", 1, 1, SCREEN_INPUTS], ["confirm", 0, 0, CONFIRM_INPUTS]]);
+  // Each answer the fake sends costs $0.001: a candidate's cost per input, and the current model's from its reruns, are that.
+  const micro = (usd: number | null) => usd === null ? null : Math.round(usd * 1e6);
+  assert.deepEqual([micro(atFloor.trials[0]!.costPerInputUsd), micro(atFloor.currentCostPerInputUsd), atFloor.stopped], [1000, 1000, null]);
   // One more loss than the floor fails the screen, and there is no confirm round.
   const past = await run(fakeBench({ "openai/gpt-5": ["in1"], "google/flash": ["in1", "in2"] }).bench, [cheap]);
   assert.equal(past.outcome, "keep_current");
@@ -88,6 +91,7 @@ test("an input the current model fails to answer again is left out of both count
   const gone = await run(fakeBench({}, { unavailable: ["openai/gpt-5"] }).bench, [cheap]);
   assert.equal(gone.outcome, "keep_current");
   assert.match(gone.notes.join(" "), /cannot run these inputs again/);
+  assert.equal(gone.stopped, "current_unavailable");
 });
 
 test("when the ledger refuses, the method stops and returns what it measured", async () => {
@@ -98,6 +102,7 @@ test("when the ledger refuses, the method stops and returns what it measured", a
   assert.equal(result.outcome, "keep_current");
   assert.deepEqual(result.trials.map(trial => trial.candidate.model), ["deepseek/v4"]);
   assert.match(result.notes.join(" "), /budget is spent/);
+  assert.equal(result.stopped, "budget");
   assert.equal(sent.length, 35);
   // Only the calls already under way when the ledger refused were tried; no worker started another input.
   assert.ok(refused.length <= 5, `${refused.length} calls were tried after the refusal`);

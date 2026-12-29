@@ -78,6 +78,14 @@ export async function fakeModels(): Promise<FakeModels> {
       if (req.url === "/key") { res.writeHead(fake.keyStatus ?? 200, { "content-type": "application/json" }); res.end(JSON.stringify(fake.keyStatus ? { error: { code: fake.keyStatus, message: "API key expired" } } : { data: { label: "test" } })); return; }
       const parsed = JSON.parse(body) as { model: string; stream?: boolean; tools?: unknown[]; messages: { role: string; content: string }[] };
       const text = parsed.messages.filter(message => message.role === "user").map(message => message.content).join("\n");
+      // A judge comparing two answers on a production call: an answer is right when it names the ticket's queue, in any case or punctuation.
+      if (parsed.messages[0]?.role === "system" && parsed.messages[0].content.startsWith("You compare two answers")) {
+        const queue = QUEUES[Object.keys(QUEUES).find(item => text.includes(item)) ?? ""];
+        const right = (side: "A" | "B") => new RegExp(`Answer ${side}:\\n([^\\n]*)`).exec(text)?.[1]?.toLowerCase().replace(/[^a-z]/g, "") === queue;
+        const [a, b] = [right("A"), right("B")];
+        fake.calls.push({ model: parsed.model, ticket: "judge", auth: String(req.headers.authorization ?? "") });
+        return chatAnswer(res, parsed, JSON.stringify({ reason: "Compared the queues.", better: a === b ? "same" : a ? "A" : "B" }), { prompt_tokens: 200, completion_tokens: 20, cost: fake.cost?.(parsed.model) ?? costOf(parsed.model) });
+      }
       // openmerit/ranking's case writer: the same two cases each time, so its second request adds nothing new.
       const writer = parsed.messages[0]?.role === "system" && parsed.messages[0].content.startsWith("You write test cases");
       const ticket = writer ? `writer:${/Write (\d+) cases/.exec(text)?.[1] ?? "?"}` : Object.keys(QUEUES).find(item => text.includes(item)) ?? "";

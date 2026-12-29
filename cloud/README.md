@@ -129,6 +129,7 @@ Teams on a self-hosted server will sign in through OIDC; that is not built yet.
 | `OPENMERIT_MODE` | setting | `hosted` (default) or `self-hosted`, described above |
 | `OPENMERIT_PUBLIC_URL`, `OPENMERIT_APP_URL` | setting | Default `https://openmerit.ai` and `https://app.openmerit.ai`; self-hosted, `http://localhost:<port>` |
 | `OPENMERIT_CASE_WRITER_MODEL`, `OPENMERIT_JUDGE_MODEL`, `OPENMERIT_REVIEWER_MODEL` | setting | Catalogue models on OpenRouter that write cases, judge text answers and review a GitHub repository's code; all default to `anthropic/claude-sonnet-5.5` |
+| `OPENMERIT_SECOND_JUDGE_MODEL` | setting | The catalogue model on OpenRouter that compares answers on a task's stored production calls when `OPENMERIT_JUDGE_MODEL`'s family is one being compared; defaults to `google/gemini-4-carbon` |
 | `OPENMERIT_REPO_MAX_MB`, `OPENMERIT_REPO_CLONE_SECONDS`, `OPENMERIT_REPOS`, `OPENMERIT_REVIEWS_PER_HOUR` | setting | GitHub repositories: the largest one cloned (200 MB, by GitHub's size and on disk), the longest a clone may take (120 s), repositories per account (20) and reviews an account starts an hour (20) |
 | `OPENMERIT_GITHUB_APP_SLUG` | setting | The OpenMerit GitHub App's slug (`openmeritai`), for its install link; empty turns adding repositories through a member's GitHub connection off. Self-hosted, it is always off |
 | `OPENMERIT_GITHUB_API_URL`, `OPENMERIT_GITHUB_URL` | setting, tests only | GitHub's API (`https://api.github.com`) and git host (`https://github.com`); the tests point them at a local fake |
