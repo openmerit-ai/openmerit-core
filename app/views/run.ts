@@ -220,7 +220,7 @@ function pickCard(report: Report): Html {
   const pick = report.pick, base = report.baseline;
   if (!pick) return base
     ? html`<div class="card"><div class="pick-head"><span class="pick-model">${model(base.model)}</span><span class="pill tag">In use now</span></div><span class="sub">${endpointName(base.endpoint)}</span>
-        <div class="stats"><div class="stat"><b>${base.passes}/${base.total}</b><span>cases passed</span></div><div class="stat"><b>${per1k(base.costPerCallUsd)}</b><span>per 1,000 calls</span></div><div class="stat"><b>${seconds(base.latencyMs)}</b><span>mean latency</span></div></div></div>`
+        <div class="stats"><div class="stat"><b>${base.passes}/${base.total}</b><span>${report.production ? "as good when sent again" : "cases passed"}</span></div><div class="stat"><b>${per1k(base.costPerCallUsd)}</b><span>per 1,000 calls</span></div>${report.production ? "" : html`<div class="stat"><b>${seconds(base.latencyMs)}</b><span>mean latency</span></div>`}</div></div>`
     : html`<div class="card"><p>${verdicts[report.status]}</p></div>`;
   const measured = report.candidates.find((item) => item.model === pick.model && item.endpoint === pick.endpoint);
   const vs = (value: string): Html => (base ? html`<br>${modelName(base.model)}: ${value}` : html``);
@@ -391,13 +391,13 @@ function report(data: Report, admin: boolean): Html {
       <h2 id="compare">Models Compared</h2>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>Model</th><th class="num">Passed</th><th class="num">Per 1,000 calls</th><th class="num">Latency</th><th>Result</th></tr></thead>
+          <thead><tr><th>Model</th><th class="num">Passed</th><th class="num">Per 1,000 calls</th>${data.production ? "" : html`<th class="num">Latency</th>`}<th>Result</th></tr></thead>
           <tbody>
             ${models.map((item) => html`<tr class="${item.role === "baseline" ? "current" : item.model === pick ? "picked" : ""}">
               <td>${model(item.model)}<span class="sub">${endpointName(item.endpoint)}${item.funding === "customer" ? " · your key" : ""}${item.inCatalogue ? "" : " · placed by measurement only"}${item.note ? ` · ${item.note}` : ""}</span></td>
               <td class="num">${item.status === "unavailable" ? "–" : `${item.passes}/${item.total}`}</td>
               <td class="num">${per1k(item.costPerCallUsd)}${item.costIsEstimate && item.costPerCallUsd !== null ? html`<span class="sub">estimate</span>` : ""}</td>
-              <td class="num">${seconds(item.latencyMs)}</td>
+              ${data.production ? "" : html`<td class="num">${seconds(item.latencyMs)}</td>`}
               <td>${verdict(item, pick, near(item))}</td>
             </tr>`)}
           </tbody>

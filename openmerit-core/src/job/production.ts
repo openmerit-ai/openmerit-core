@@ -6,7 +6,7 @@ import type { Ledger } from "../engine/ledger.ts";
 import { PAIR_HINT, PAIR_OPTIONS, type Agreement, type GradeQuestion, type PairChoice } from "../eval/loop.ts";
 import type { ModelClient } from "../ranking/clients.ts";
 import type { TaskBundle } from "../ranking/index.ts";
-import { describeInput, judgeAnswer, judgeFor, MIN_CONFIRM, methodFor, replayableInputs, SCREEN_INPUTS, shownAnswer, traceBench, type Bench, type Input, type Option as SelectionOption, type SelectionResult, type Trial, type Verdict } from "../selection/index.ts";
+import { describeInput, judgeAnswer, judgeFor, MATCHES, MIN_CONFIRM, methodFor, replayableInputs, SCREEN_INPUTS, shownAnswer, traceBench, type Bench, type Input, type Option as SelectionOption, type SelectionResult, type Trial, type Verdict } from "../selection/index.ts";
 import type { Scope, TraceStore } from "../traces/store.ts";
 import type { StoredCall } from "../traces/types.ts";
 import type { EvalGrade } from "./workflow.ts";
@@ -314,13 +314,21 @@ export const productionStatus = (selection: SelectionResult): JobResult["status"
  * person checked it on this task and how often it agreed with them, whether they found the pick worse where it did
  * not, and how many calls the pick or the last round rests on. A pick they found worse, or two limits, make it low.
  */
-export function productionConfidence(status: JobResult["status"], baseline: MeasuredModel, calibration: Calibration | null = null): Confidence | null {
+export function productionConfidence(status: JobResult["status"], baseline: MeasuredModel, calibration: Calibration | null = null, selection?: SelectionResult): Confidence | null {
   if (status === "stopped" || !baseline.total) return null;
   const reasons: string[] = [];
   let next: string | null = null;
   const agreement = calibration?.agreement;
   if (calibration?.missedOnPick) reasons.push(`You graded the pick's answer worse than production's on ${plural(calibration.missedOnPick, "call")} the judge counted as no worse.`);
-  if (!agreement || agreement.total < MIN_CALIBRATION_PAIRS) {
+  // Calls the judge ruled on, which a person could check; a cheaper model that gave production's answer word for word needs no judge.
+  const verdicts = selection?.trials.flatMap(trial => trial.verdicts) ?? [];
+  // By reason, not answer: the run's record drops the answer of every verdict a person need not read, judged "same" ones included.
+  const calls = (keep: (item: Trial["verdicts"][number]) => boolean) => new Set(verdicts.filter(keep).map(item => item.inputId)).size;
+  const decided = calls(item => ASK_FIRST.includes(item.verdict) && item.reason !== MATCHES);
+  const copied = calls(item => item.reason === MATCHES);
+  if (!agreement?.total && copied && decided < MIN_CALIBRATION_PAIRS) {
+    reasons.push(`The cheaper models gave production's answer word for word on ${plural(copied, "call")}, the strongest evidence a call gives; the judge decided only ${plural(decided, "call")}, too few for a person to check it.`);
+  } else if (!agreement || agreement.total < MIN_CALIBRATION_PAIRS) {
     reasons.push(agreement?.total
       ? `A model judged each answer against production's, and a person's grades checked it on only ${plural(agreement.total, "call")} it decided; it needs ${MIN_CALIBRATION_PAIRS}.`
       : "A model judged each answer against production's, and no person has yet checked its verdicts on this task's calls.");
