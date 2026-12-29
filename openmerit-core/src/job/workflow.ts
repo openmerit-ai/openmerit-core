@@ -583,7 +583,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             search: { pool: production.poolSize.ranked, unplaced: production.poolSize.unplaced, samples: [], finalists: [], challengers: [], shortfall: null }, agentEval: null,
             edit: option ? proposeEdit(sent, option, pool.baseline!.endpoint, index.find) : { edits: [], instructions: null },
             basedOn: productionBasedOn(summary), approval: chosen ? approvalQuestion(sent.task, sent.current.model, chosen) : null,
-            confidence: productionConfidence(status, baseline, calibration), ...(calibration ? { agreement: calibration.agreement } : {}),
+            confidence: productionConfidence(status, baseline, calibration, selection), ...(calibration ? { agreement: calibration.agreement } : {}),
             spend: { openmeritUsd: spent.openmeritUsd, customerUsd: spent.customerUsd }, guardrails,
             notices: [...s.state.notices, ...summary.notes, ...(chosen && calibration?.missedOnPick ? [`You graded ${chosen.model}'s answer worse than production's on ${calibration.missedOnPick === 1 ? "a call" : `${calibration.missedOnPick} calls`} the judge counted as no worse: read ${calibration.missedOnPick === 1 ? "it" : "them"} on the run's page before you switch.`] : [])], fixes: [...(s.state.fixes ?? []), ...(refused ? tie(refusalFix(refused), refused) : [])],
             reportUrl: `${host.settings().config.appUrl}/r/${jobId}/`, catalogueVersion: production.catalogueVersion,

@@ -237,6 +237,21 @@ function productionRuns(runs: Run[], reports: Record<string, Report>, jobs: Reco
     },
   };
   runs.push({ id: measured, taskId: "review-sentiment", kind: "run", status: "done", startedAt: "2026-12-29T10:55:00Z", finishedAt: "2026-12-29T10:58:00Z", askedBy: "claude-code", result: null });
+  // An earlier run that found no cheaper model as good: the current model stays, on a card without eval wording or latency.
+  const kept = "job_20261229_rev0keep0", gemma = measure("google/gemma-4-31b-it", { ...exact, status: "screened_out", passes: 9, total: 15, costPerCallUsd: 0.000018, note: "Screen: lost 6 of 15 calls to production's answers, against 0 for the current model's rerun." });
+  reports[kept] = {
+    ...(({ agreement, ...earlier }) => earlier)(reports[measured]!), jobId: kept, createdAt: "2026-12-29T09:40:00Z", status: "keep_current", pick: null, top: [], candidates: [gemma, { ...glm, passes: 12, note: "Screen: lost 3 of 15 calls to production's answers, against 0 for the current model's rerun." }],
+    baseline: { ...current, total: 15, passes: 15, note: "Sent again on 15 stored calls, it lost 0 to its own production answers: the noise floor a candidate is held to." }, edit: { edits: [], instructions: null },
+    confidence: { level: "medium", reasons: ["A model judged each answer against production's, and no person has yet checked its verdicts on this task's calls."], next: "Grade the pairs of answers a run on this task asks about, so a person checks the judge." },
+    production: {
+      method: "pairwise-judge-v1", runs: 32, replayable: 32, refused: 0, multiCall: 0, notes: [],
+      trials: [
+        { model: "google/gemma-4-31b-it", endpoint: "openrouter", stage: "screen", judge: "anthropic/claude-sonnet-5.5", passed: false, losses: 6, floor: 0, counted: 15, counts: { same: 9, worse: 6 }, verdicts: [] },
+        { model: "z-ai/glm-5.3-flash", endpoint: "openrouter", stage: "screen", judge: "anthropic/claude-sonnet-5.5", passed: false, losses: 3, floor: 0, counted: 15, counts: { same: 12, worse: 3 }, verdicts: [] },
+      ],
+    },
+  };
+  runs.push({ id: kept, taskId: "review-sentiment", kind: "run", status: "done", startedAt: "2026-12-29T09:36:00Z", finishedAt: "2026-12-29T09:40:00Z", askedBy: "claude-code", result: null });
   jobs[waiting] = {
     jobId: waiting, taskId: "review-sentiment", task, status: "needs_input", phase: "grading", notices: [], progress: { measured: 0, planned: null }, result: null, error: null, provisional: null, createdAt: "2026-12-29T12:05:00Z", report: null,
     questions: REVIEWS.map(([review, production, candidate], index) => {

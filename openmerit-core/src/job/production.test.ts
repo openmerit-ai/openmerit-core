@@ -4,7 +4,7 @@ import type { Ledger } from "../engine/ledger.ts";
 import type { ModelClient } from "../ranking/clients.ts";
 import type { TaskBundle } from "../ranking/index.ts";
 import type { Option as SelectionOption, SelectionResult, Trial } from "../selection/index.ts";
-import { shownAnswer } from "../selection/index.ts";
+import { MATCHES, shownAnswer } from "../selection/index.ts";
 import type { Run } from "../traces/store.ts";
 import type { Option, Pool } from "./pool.ts";
 import { calibrationPairs, calibrationQuestions, gradedCalibration, keptCalibration, measureOnProduction, poolFor, productionConfidence, productionModels, productionStatus, productionSummary } from "./production.ts";
@@ -55,6 +55,18 @@ test("a run's status and confidence say whether it stopped, found nothing to try
   assert.deepEqual([enough?.level, enough?.reasons.length], ["medium", 1]);
   assert.equal(productionConfidence("stopped", { ...productionModels(screened, pool).baseline, total: 45 }), null);
   assert.equal(productionConfidence("keep_current", productionModels(result({}), pool).baseline), null, "nothing was measured");
+  // Every call matched production word for word, so no run can ask a person to check the judge: it says so, and asks nothing of them.
+  const matched = (count: number, judged: number) => result({ trials: [trial(cheap, "screen", { counted: 15, verdicts: [
+    ...Array.from({ length: count }, (_, at) => ({ inputId: `in${at}`, verdict: "same" as const, reason: MATCHES })),
+    // Judged "same" verdicts keep no answer in the run's record, but a person could still be asked about them.
+    ...Array.from({ length: judged }, (_, at) => ({ inputId: `in${count + at}`, verdict: "same" as const })),
+  ] })] });
+  const total = { ...productionModels(screened, pool).baseline, total: 45 };
+  const copied = productionConfidence("picked", total, null, matched(13, 2));
+  assert.match(copied!.reasons[0]!, /word for word on 13 calls, the strongest evidence a call gives; the judge decided only 2 calls/);
+  assert.equal(copied!.next, null);
+  assert.match(productionConfidence("picked", total, null, matched(9, 6))!.next!, /Grade the pairs/, "6 judged calls: a run asks a person to grade them");
+  assert.match(productionConfidence("picked", total, null, screened)!.next!, /Grade the pairs/, "nothing matched word for word");
   const summary = productionSummary(screened, { runs: 50, replayable: 40, refused: 10, multiCall: 0 });
   assert.deepEqual([summary.runs, summary.trials[0]!.counts, summary.trials[0]!.verdicts.length], [50, { same: 15 }, 0]);
 });

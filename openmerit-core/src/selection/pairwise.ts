@@ -30,7 +30,8 @@ export const MAX_CONTESTED = 1 / 3;
 export const MIN_CONFIRM = 10;
 /** Inputs a round measures at once. */
 const PARALLEL = 5;
-const MATCHES = "Matches production's answer.";
+/** The reason on a verdict whose answer matched production's word for word, which no judge was asked about. */
+export const MATCHES = "Matches production's answer.";
 const clip = (text: string) => (text.length > 500 ? `${text.slice(0, 499)}…` : text);
 /** An answer as a run shows it to a person: its text, then each tool call, cut to 500 characters. */
 export const shownAnswer = (answer: Answer): string => clip([answer.text, ...answer.toolCalls.map(call => `[${call.name} ${call.arguments}]`)].join("\n"));

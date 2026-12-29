@@ -96,5 +96,5 @@ export interface SelectionMethod {
 export const METHODS: readonly SelectionMethod[] = [pairwiseJudge];
 export const methodFor = (id?: string | null): SelectionMethod => METHODS.find(method => method.id === id) ?? METHODS[0]!;
 
-export { judgeAnswer, judgeFor, pairwiseJudge, shownAnswer, SCREEN_INPUTS, CONFIRM_INPUTS, MIN_CONFIRM, MAX_TRIES, sameAnswer } from "./pairwise.ts";
+export { judgeAnswer, judgeFor, MATCHES, pairwiseJudge, shownAnswer, SCREEN_INPUTS, CONFIRM_INPUTS, MIN_CONFIRM, MAX_TRIES, sameAnswer } from "./pairwise.ts";
 export { traceBench, replayableInputs, readPreference, describeInput, COMPARE_SYSTEM } from "./bench.ts";
