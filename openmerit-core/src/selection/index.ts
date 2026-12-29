@@ -60,6 +60,10 @@ export interface Trial {
   /** Inputs the candidate lost, against those the current model's rerun lost to its own production answers on the same inputs (the noise floor). */
   losses: number;
   floor: number;
+  /** Inputs the pass rule counted: those the current model answered again. */
+  counted: number;
+  /** What the candidate's answers in this round cost per input sent, from what the endpoint reported; null when none was sent. */
+  costPerInputUsd: number | null;
   /** Every input's verdict; one the judge decided keeps the candidate's answer, shortened, for a person to read. */
   verdicts: { inputId: string; verdict: Verdict; reason?: string; answer?: string }[];
 }
@@ -74,6 +78,10 @@ export interface SelectionResult {
   unavailable: { candidate: Option; reason: string }[];
   /** Inputs the result rests on, and what the method's model calls cost. */
   evidence: { inputs: number; screened: number; confirmed: number };
+  /** What the current model's reruns cost per input, as a candidate's cost is measured; null when it was not rerun. */
+  currentCostPerInputUsd: number | null;
+  /** Why the method stopped before it decided: the ledger refused a call, or the current model cannot run these inputs again. */
+  stopped: "budget" | "current_unavailable" | null;
   spentUsd: number;
   notes: string[];
 }

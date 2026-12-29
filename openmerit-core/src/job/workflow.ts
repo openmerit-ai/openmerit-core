@@ -27,6 +27,8 @@ import { runEval } from "../eval/runner.ts";
 import type { Harness } from "../harness/harness.ts";
 import { agreementOf, beforeAndAfter, PAIRS, criteriaOf, disagrees, gradesOf, pairQuestions, pickPairs, readPairGrade, type Agreement, type CaseAnswer, type Pair, type PairCard, type PairChoice, type Sample, type SampleGrade, sampleOf } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
+import { measureOnProduction, poolFor, productionBasedOn, productionConfidence, productionModels, productionStatus, productionSummary, type ProductionOutcome } from "./production.ts";
+import type { TraceStore } from "../traces/store.ts";
 import { confidenceOf, paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
 
 /** The words a refusal for the job's own budget contains, which the fix for it looks for. */
@@ -228,8 +230,10 @@ export interface JobHost<S extends JobStepContext> {
    */
   memberWriter(s: S, userId: string | null): Promise<{ source: EvalSource; by: (model: string) => string; open: (signal: AbortSignal, json: boolean) => Promise<{ complete: Complete; model: string; harness?: Harness }> } | null>;
   settings(): {
-    config: { mode: "hosted" | "self-hosted"; appUrl: string; openrouter: { apiKey: string | null }; models: { caseWriter: string; judge: string }; limits: { defaultJobBudgetUsd: number } };
+    config: { mode: "hosted" | "self-hosted"; appUrl: string; openrouter: { apiKey: string | null }; models: { caseWriter: string; judge: string; secondJudge: string }; limits: { defaultJobBudgetUsd: number } };
     fetch: typeof fetch;
+    /** The trace store, whose stored calls of a task the job measures on when it keeps enough; null when the server keeps no traces. */
+    traces: (() => Promise<{ store: Pick<TraceStore, "runs"> } | null>) | null;
     /** Runs an agent end to end on its agent cases; null when the agent has no eval. */
     agentEval: (input: { accountId: string; environment: string; agent: string }) => ((assignment: ReadonlyMap<string, { model: string; endpoint: string }>) => Promise<AgentRun>) | null;
   };
@@ -447,6 +451,75 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
     // A task with its own eval command, on a self-hosted server, is measured by it: no cases, label check or grading.
     const command = await ctx.step("eval-command", async s => host.settings().config.mode === "self-hosted" ? host.account(s, s.state.input.accountId).evalCommandFor(s.state.input.taskId) : null);
     if (command) await ctx.step("eval-command-notice", async s => { s.state.notices.push(`Measured with your eval command, \`${redact(command.command)}\`: its pass or fail per item decides${command.threshold != null ? `, with its threshold of ${command.threshold}` : ""}.`); });
+
+    // 2a. Production calls. A task the trace store keeps enough single calls of is measured on them by a selection
+    // method (src/selection), which replays them on cheaper models and has a judge compare each answer with production's,
+    // in place of an eval. A task's own eval command comes first; with too few calls the job says why and measures on an eval.
+    // A job that took steps past here before this version replays without it.
+    const productionVersion = await ctx.getVersion("production-calls", 2);
+    const production = productionVersion === 2 && !command ? await ctx.step({
+      name: "production", timeout: 0, maxRetries: INTERRUPTIONS,
+      run: async (s): Promise<(Extract<ProductionOutcome, { kind: "measured" }> & { pool: Pool; poolSize: { ranked: number; unplaced: number }; catalogueVersion: string }) | null> => {
+        const { config, fetch, traces } = host.settings();
+        if (!traces || !config.openrouter.apiKey) return null;
+        // Rules the eval path enforces and this one does not yet: the data stays off OpenRouter, every switch needs the agent's eval, a latency limit.
+        const { region, agentEvalRequired, latencyMs } = guardrails.effective;
+        const blocked = region ? `the ${region} data-region guardrail keeps its calls from OpenRouter, where the judge runs`
+          : input.agent && agentEvalRequired === "required" ? "a switch in this agent needs its agent eval, which a run on production calls does not run yet"
+          : latencyMs != null || sent.constraints?.maxLatencyMs != null ? "a run on production calls does not measure latency yet, and this task has a latency limit" : null;
+        const account = host.account(s, input.accountId);
+        const catalogue = await host.catalogue(s);
+        const pool = buildPool({ catalogue, endpoints: await account.endpointsForJob(projectId), bundle: sent, guardrails: guardrails.effective });
+        const index = catalogueIndex(catalogue), judges = [config.models.judge, config.models.secondJudge];
+        const priced: Record<string, CatalogueModel> = {};
+        for (const option of [pool.baseline, ...pool.ranked, ...pool.unplaced]) {
+          const model = option?.inCatalogue ? index.find(option.model) : null;
+          if (option && model) priced[option.endpointModel] = model;
+        }
+        for (const judge of judges) { const model = index.find(judge); if (model) priced[judge] = model; }
+        const client = createClient(await keysFor(jobId, account, projectId), { fetch, model: model => priced[model] ?? null });
+        s.state.phase = "ranking"; s.state.updatedAt = now();
+        const outcome = await measureOnProduction({
+          store: async () => (await traces())?.store ?? null, scope: { accountId: input.accountId, projectId }, bundle: sent, pool, client, ledger: jobLedger(account, jobId),
+          judges, key: `${jobId}/production`, seed: taskId, blocked, signal: s.abortSignal,
+        });
+        if (outcome.kind === "measured") return { ...outcome, pool: poolFor(outcome.selection, pool), poolSize: { ranked: pool.ranked.length, unplaced: pool.unplaced.length }, catalogueVersion: catalogue.version };
+        if (outcome.notice) s.state.notices.push(outcome.notice);
+        s.state.phase = "cases"; s.state.updatedAt = now();
+        return null;
+      },
+    }) : null;
+    if (production) {
+      await ctx.step({
+        name: "production-action", timeout: 60_000,
+        run: async s => {
+          const account = host.account(s, input.accountId);
+          const spent = await account.spent({ jobId });
+          const index = catalogueIndex(await host.catalogue(s));
+          const { selection, read, pool } = production;
+          const summary = productionSummary(selection, read);
+          const { baseline, candidates, pick } = productionModels(selection, pool);
+          const status = productionStatus(selection);
+          const chosen = status === "picked" ? pick : null;
+          const option = chosen && [...pool.ranked, ...pool.unplaced].find(item => item.endpoint === chosen.endpoint && item.model === chosen.model);
+          // A refused spend stopped the run before every candidate was tried: the fix raises what refused.
+          const refused = selection.stopped === "budget" ? selection.notes.at(-1) ?? null : null;
+          const report: JobResult = {
+            status, pick: chosen ? pickOf(chosen, baseline, spent.openmeritUsd + spent.customerUsd) : null, top: chosen ? [chosen] : [], nearMisses: [], baseline, candidates,
+            search: { pool: production.poolSize.ranked, unplaced: production.poolSize.unplaced, samples: [], finalists: [], challengers: [], shortfall: null }, agentEval: null,
+            edit: option ? proposeEdit(sent, option, pool.baseline!.endpoint, index.find) : { edits: [], instructions: null },
+            basedOn: productionBasedOn(summary), approval: chosen ? approvalQuestion(sent.task, sent.current.model, chosen) : null,
+            confidence: productionConfidence(status, baseline),
+            spend: { openmeritUsd: spent.openmeritUsd, customerUsd: spent.customerUsd }, guardrails,
+            notices: [...s.state.notices, ...summary.notes], fixes: [...(s.state.fixes ?? []), ...(refused ? tie(refusalFix(refused), refused) : [])],
+            reportUrl: `${host.settings().config.appUrl}/r/${jobId}/`, catalogueVersion: production.catalogueVersion,
+            cases: { total: summary.replayable, fromExamples: 0, written: 0 }, production: summary,
+          };
+          await finish(s, host, jobId, status === "stopped" ? "stopped" : "done", report, null);
+        },
+      });
+      return;
+    }
     const step = command ? { cases: [] as Case[], version: null, spec: null, source: "examples" as EvalSource, bar: "current" as EvalBar } : await ctx.step({
       name: "cases", timeout: 0, maxRetries: INTERRUPTIONS,
       run: async s => {

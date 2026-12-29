@@ -131,6 +131,8 @@ function resultData(result: JobResult): Json {
     reportUrl: result.reportUrl, edit: result.edit, spend: result.spend, fixes: result.fixes ?? [], basedOn: result.basedOn ?? [], approval: result.approval ?? null,
     ...(result.kind ? { kind: result.kind } : {}), ...(result.agreement ? { agreement: result.agreement } : {}),
     confidence: result.confidence ?? null,
+    // The rounds' figures only: the verdicts and answers are in the run's full result, GET /api/runs/<job>.
+    ...(result.production ? { production: { ...result.production, trials: result.production.trials.map(({ verdicts: _verdicts, ...trial }) => trial) } } : {}),
   };
 }
 const perCall = (value: number | null) => (value === null ? "unknown cost" : `$${value.toFixed(5)}`);

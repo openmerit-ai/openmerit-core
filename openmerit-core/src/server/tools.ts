@@ -65,6 +65,18 @@ const JOB_PROPERTIES = {
       kind: string,
       agreement: { type: "object", properties: { agreed: number, total: number, falsePass: number, falseFail: number } },
       confidence: { type: ["object", "null"], properties: { level: { type: "string", description: "high, medium or low" }, reasons: strings, next: nullableString } },
+      production: {
+        type: "object", description: "Present when the run measured on the task's stored production calls instead of an eval: the calls it read and each candidate's rounds",
+        properties: {
+          method: string, runs: number, replayable: { type: "number", description: "Single calls that could be sent again" }, refused: number, multiCall: { type: "number", description: "Runs of more than one call, not measured on yet" },
+          trials: { type: "array", items: { type: "object", properties: {
+            model: string, endpoint: string, stage: { type: "string", description: "screen or confirm" }, judge: string, passed: { type: "boolean" },
+            losses: { type: "number", description: "Calls the candidate's answer lost to production's in both orders" }, floor: { type: "number", description: "Calls the current model's own rerun lost: the most a candidate may lose" }, counted: number,
+            counts: { type: "object", description: "Calls by verdict: same, better, worse, contested, unjudged, failed" },
+          } } },
+          notes: strings,
+        },
+      },
       decision: DECISION,
     },
   },

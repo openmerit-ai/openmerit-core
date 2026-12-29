@@ -150,10 +150,13 @@ export interface StartOptions {
 export async function startApp(options: StartOptions): Promise<{ server: Server; url: string; client: AppClient; registry: Registry }> {
   // A self-hosted server bills nobody: no plan, no Checkout, no webhook, no meter events.
   const billing = options.config.mode === "hosted" ? options.billing : null;
+  const traces = tracesFrom(options.config), where = options.config.traces;
   setServices({
     config: options.config, billing, bundledCatalogue, refreshCatalogue: options.services?.refreshCatalogue ?? null,
     fetch: options.services?.fetch ?? fetch, agentEval: options.services?.agentEval ?? (() => null),
     githubToken: async userId => options.auth ? options.auth.githubToken(userId) : null,
+    // A job reads stored calls only from a store that exists: opening PGlite for a server that never took a trace would cost memory for nothing.
+    traces: traces && where ? async () => ("databaseUrl" in where || existsSync(where.directory) ? traces() : null) : null,
   });
   const registry = createRegistry(options.local);
   if (options.local) await registry.startAndWait();
@@ -161,7 +164,6 @@ export async function startApp(options: StartOptions): Promise<{ server: Server;
   const client: AppClient = options.local
     ? createClient<Registry>({ endpoint: `http://127.0.0.1:${options.local.port}`, token: options.local.token })
     : createClient<Registry>();
-  const traces = tracesFrom(options.config);
   const deps: AppDeps = { client, auth: options.auth, billing, config: options.config, traces };
   // Hosted, the trace routes take only accounts with an active plan, which the ingest process reads from the trace database.
   if (traces && options.config.mode === "hosted") {
