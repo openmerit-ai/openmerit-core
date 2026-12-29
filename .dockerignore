@@ -16,6 +16,7 @@
 !openmerit-core/src/harness
 !openmerit-core/src/review
 !openmerit-core/src/traces
+!openmerit-core/src/selection
 !openmerit-core/src/state/config.ts
 !openmerit-core/src/state/paths.ts
 !openmerit-core/data/catalogue.json
