@@ -27,7 +27,7 @@ const SERVING_WAIT_MS = 5 * 60_000;
 /** Cluster secrets the pool reads, each set from the variable of the same name. The pool reads only those set on the cluster. */
 const SECRETS = ["CLERK_SECRET_KEY", "OPENROUTER_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "OPENMERIT_KEY_ENCRYPTION_KEY", "OPENMERIT_CAPTURE_DATABASE_URL"];
 /** Plain pool variables, from this environment when set. */
-const SETTINGS = ["CLERK_PUBLISHABLE_KEY", "STRIPE_PRICE_ID", "STRIPE_METER_EVENT", "OPENMERIT_PUBLIC_URL", "OPENMERIT_APP_URL", "OPENMERIT_CASE_WRITER_MODEL", "OPENMERIT_JUDGE_MODEL"];
+const SETTINGS = ["CLERK_PUBLISHABLE_KEY", "STRIPE_PRICE_ID", "STRIPE_METER_EVENT", "OPENMERIT_PUBLIC_URL", "OPENMERIT_APP_URL", "OPENMERIT_CASE_WRITER_MODEL", "OPENMERIT_JUDGE_MODEL", "OPENMERIT_SECOND_JUDGE_MODEL"];
 /**
  * Plain pool variables with a fixed production value, never read from this environment: the orb's
  * POSTHOG_PROJECT_TOKEN is the Internal project's. The token is PostHog's public project token for
