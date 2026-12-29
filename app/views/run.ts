@@ -1,4 +1,4 @@
-import { ApiError, type ComparedAnswer, type Endpoint, type Fix, type PairCard, type JobView, type MeasuredModel, type Question, type Report } from "../api.ts";
+import { ApiError, type ComparedAnswer, type Endpoint, type Fix, type PairCard, type JobView, type MeasuredModel, type Production, type ProductionVerdict, type Question, type Report } from "../api.ts";
 import { liveText } from "../live.ts";
 import { date, endpointName, html, setEndpoints, model, modelName, per1k, plural, seconds, usd, type Html } from "../html.ts";
 import type { Ctx, View } from "../view.ts";
@@ -56,9 +56,15 @@ function measuring(job: JobView): Html {
 // without the models or the eval's own grades, laid out as its card: the task, the input and the checks once, then Answer A
 // and Answer B side by side. One click grades both. A model the person finds worse is passed over for the next cheaper one.
 // The task page shows this form.
+// A run on production calls asks the same way to check its judge (calibration): its questions' IDs say so.
+const CALIBRATE = /_calibrate_\d+$/;
+const calibrating = (job: JobView) => job.questions.some((question) => CALIBRATE.test(question.id));
+
 export function grading(job: JobView): Html {
   return html`<form class="grade-form" data-action="grade">
-    <p>Each case shows two answers to the same input: one from the model you use now, one from a cheaper model, in a random order. Say which answers are right for your product. Pick Can't tell when you can't judge; it counts for nothing. OpenMerit suggests the cheaper model only if you find it as good on every case.</p>
+    ${calibrating(job)
+      ? html`<p>Each card is a call your application made, with two answers in a random order: the one your production model gave, and one from a cheaper model OpenMerit tried. Say which answers are right for your product. A judge compared these answers too; your grades show how often it agrees with you, and OpenMerit trusts its verdicts when it agrees on 9 in 10. Add a note saying what makes an answer right: the judge reads it in later runs. Pick Can't tell when you can't judge; it counts for nothing.</p>`
+      : html`<p>Each case shows two answers to the same input: one from the model you use now, one from a cheaper model, in a random order. Say which answers are right for your product. Pick Can't tell when you can't judge; it counts for nothing. OpenMerit suggests the cheaper model only if you find it as good on every case.</p>`}
     ${job.questions.map((question, index) => (question.card?.answers ? pairCard(question, question.card, index) : plainGrade(question, index)))}
     <p class="form-error" role="alert" hidden></p>
     <p><button class="btn primary" type="submit">Send ${plural(job.questions.length, "grade")}</button></p>
@@ -69,7 +75,7 @@ function pairCard(question: Question, card: PairCard, index: number): Html {
   const options = question.options ?? [];
   return html`<fieldset class="card grade" aria-labelledby="grade-${String(index)}">
     <legend id="grade-${String(index)}">${question.prompt}</legend>
-    <span class="sub">${card.kind} case ${card.caseId}, written by ${card.writtenBy}</span>
+    <span class="sub">${CALIBRATE.test(question.id) ? `Production call ${card.caseId}` : `${card.kind} case ${card.caseId}, written by ${card.writtenBy}`}</span>
     <div class="grade-sec"><span class="sub">The task</span><p>${card.task}</p></div>
     <div class="grade-sec"><span class="sub">The input</span><pre class="grade-detail">${card.input}</pre></div>
     <div class="grade-pair">${card.answers.map((answer) => html`<div class="grade-side">
@@ -222,9 +228,9 @@ function pickCard(report: Report): Html {
         <div class="pick-head"><span class="pick-model">${model(pick.model)}</span><span class="pill good">${report.kind === "try" ? "Try this model" : "Recommended"}</span></div>
         <span class="sub">${endpointName(pick.endpoint)} · <code>${pick.endpointModel}</code></span>
         <div class="stats">
-          <div class="stat"><b>${pick.passes}/${pick.total}</b><span>cases passed${vs(base ? `${base.passes}/${base.total}` : "–")}</span></div>
+          <div class="stat"><b>${pick.passes}/${pick.total}</b><span>${report.production ? "production calls as good" : "cases passed"}${vs(base ? `${base.passes}/${base.total}` : "–")}</span></div>
           <div class="stat"><b>${per1k(pick.costPerCallUsd)}</b><span>per 1,000 calls${vs(per1k(base?.costPerCallUsd ?? null))}</span></div>
-          <div class="stat"><b>${seconds(measured?.latencyMs ?? null)}</b><span>mean latency${vs(seconds(base?.latencyMs ?? null))}</span></div>
+          ${report.production ? "" : html`<div class="stat"><b>${seconds(measured?.latencyMs ?? null)}</b><span>mean latency${vs(seconds(base?.latencyMs ?? null))}</span></div>`}
         </div>
         ${pick.savingPerCallUsd && pick.savingPerCallUsd > 0 ? html`<p class="note">It saves about ${per1k(pick.savingPerCallUsd)} per 1,000 calls${pick.paybackCalls ? `, so this run's cost is repaid after about ${pick.paybackCalls.toLocaleString("en-US")} calls` : ""}.</p>` : ""}
         ${report.grading?.bar === "criteria" && report.grading.summary ? html`<p class="note">${report.grading.summary}</p>` : ""}
@@ -317,6 +323,50 @@ function failedRun(data: Report, admin: boolean): Html {
   return html`<div class="card notice bad" role="alert" style="margin-top: 20px"><p>The run did not finish: ${prose(why)}</p><p class="note">Nothing was compared, so this is no verdict on the model in use now.</p>${button}</div>`;
 }
 
+const VERDICT_TEXT: Record<ProductionVerdict, string> = {
+  better: "better than production's", worse: "worse than production's, in both orders", contested: "contested: the verdict followed the order",
+  same: "as good as production's", unjudged: "not judged", failed: "no answer",
+};
+
+// A run on stored production calls: what it read, how each cheaper model did against the current model's own rerun,
+// how the judge compared with the person, and the calls it did not find the same, with the candidate's answer.
+function production(data: Report, run: Production): Html {
+  const current = data.baseline ? modelName(data.baseline.model) : "the model in use now";
+  const judges = [...new Set(run.trials.map((trial) => modelName(trial.judge)))];
+  const calibration = run.calibration;
+  const differing = run.trials.flatMap((trial) => trial.verdicts.filter((item) => item.verdict !== "same" && item.verdict !== "unjudged").map((item) => ({ trial, item })));
+  return html`<section aria-labelledby="production">
+    <h2 id="production">Measured on Your Production Calls</h2>
+    <div class="stack">
+    <div class="card">
+      <p class="note">OpenMerit sent ${plural(run.replayable, "stored call")} of this task to cheaper models, one at a time, and ${judges.length ? `had ${judges.join(" and ")}` : "had a judge"} compare each answer with the one production gave, shown both ways round. A model qualifies when it loses no more calls than ${current} lost when sent them again.${run.multiCall || run.refused ? ` ${[run.refused ? `${plural(run.refused, "call")} could not be sent again` : "", run.multiCall ? `${plural(run.multiCall, "run")} of more than one call ${run.multiCall === 1 ? "was" : "were"} left out` : ""].filter(Boolean).join("; ")}.` : ""}</p>
+      ${calibration ? html`<p class="note">${calibration.source === "this_run"
+        ? `You graded ${plural(calibration.agreement.total, "call")} without knowing which answer was which. The judge agreed with you on ${calibration.agreement.agreed}.`
+        : `The judge${calibration.instructions ? `, reading ${plural(calibration.instructions, "note")} from your grades,` : ""} agreed with your earlier grades on ${calibration.agreement.agreed} of ${plural(calibration.agreement.total, "call")}.`}${calibration.missedOnPick ? ` You found the pick worse on ${plural(calibration.missedOnPick, "call")} it counted as no worse.` : ""}</p>` : ""}
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Model</th><th>Round</th><th class="num">Lost</th><th class="num">${data.baseline ? `${modelName(data.baseline.model)} lost` : "Rerun lost"}</th><th>Verdicts</th><th>Result</th></tr></thead>
+        <tbody>
+          ${run.trials.map((trial) => html`<tr class="${data.pick && trial.model === data.pick.endpointModel ? "picked" : ""}">
+            <td>${model(trial.model)}<span class="sub">judged by ${modelName(trial.judge)}</span></td>
+            <td>${trial.stage === "screen" ? "Screen" : "Confirm"}<span class="sub">${plural(trial.counted, "call")}</span></td>
+            <td class="num">${trial.losses}</td>
+            <td class="num">${trial.floor}</td>
+            <td>${Object.entries(trial.counts).map(([key, count]) => `${count} ${key}`).join(", ")}</td>
+            <td>${trial.passed ? "Held up" : trial.losses > trial.floor ? "Lost more" : "Judge unsure"}</td>
+          </tr>`)}
+        </tbody>
+      </table>
+    </div>
+    ${differing.length ? html`<details class="card">
+      <summary>${plural(differing.length, "call")} the judge did not find the same</summary>
+      ${differing.map(({ trial, item }) => html`<div class="row"><span>${model(trial.model)} on call <code>${item.inputId}</code><span class="sub">${VERDICT_TEXT[item.verdict]}${item.reason ? ` · ${item.reason}` : ""}</span>${item.answer ? html`<pre class="grade-detail">${item.answer}</pre>` : ""}</span></div>`)}
+    </details>` : ""}
+    </div>
+  </section>`;
+}
+
 function report(data: Report, admin: boolean): Html {
   if (notRun(data)) {
     const shown = notes(data.notices).filter((notice) => !(data.fixes ?? []).some((fix) => fix.kind === "rerun" && fix.notice === notice));
@@ -354,6 +404,8 @@ function report(data: Report, admin: boolean): Html {
         </table>
       </div>
     </section>` : ""}
+
+    ${data.production ? production(data, data.production) : ""}
 
     ${misses.length && data.baseline ? html`<section aria-labelledby="near-misses">
       <h2 id="near-misses">Near Misses</h2>

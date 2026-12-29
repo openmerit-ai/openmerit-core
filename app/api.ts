@@ -166,6 +166,17 @@ export interface JobResult {
   // Try this model's before and after: one row per case, the current model's answer next to the suggestion's (or the last
   // model tried), each with the judge's grade and reason and the person's grade when they graded it.
   comparison?: { current: string; candidate: string; rows: { caseId: string; kind: string; input: string; current: ComparedAnswer; candidate: ComparedAnswer }[] };
+  // A run on the task's stored production calls instead of an eval (openmerit-core/src/job/production.ts): the calls read, each
+  // candidate's rounds against the current model's rerun, the calls the judge did not find the same with the candidate's answer,
+  // and a person's check of the judge. Absent from a run on an eval.
+  production?: Production;
+}
+export type ProductionVerdict = "same" | "better" | "worse" | "contested" | "unjudged" | "failed";
+export interface Production {
+  method: string; runs: number; replayable: number; refused: number; multiCall: number;
+  trials: { model: string; endpoint: string; stage: "screen" | "confirm"; judge: string; passed: boolean; losses: number; floor: number; counted: number; counts: Partial<Record<ProductionVerdict, number>>; verdicts: { inputId: string; verdict: ProductionVerdict; reason?: string; answer?: string }[] }[];
+  notes: string[];
+  calibration?: { source: "this_run" | "kept"; agreement: { agreed: number; total: number; falsePass: number; falseFail: number }; missedOnPick: number; instructions: number };
 }
 export interface ComparedAnswer { output: string; pass: boolean; reason?: string; graded?: "good" | "bad" }
 

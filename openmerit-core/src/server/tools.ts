@@ -75,6 +75,10 @@ const JOB_PROPERTIES = {
             counts: { type: "object", description: "Calls by verdict: same, better, worse, contested, unjudged, failed" },
           } } },
           notes: strings,
+          calibration: { type: "object", description: "A person's check of the judge: on the pairs graded in this run (source this_run), or the task's kept pairs judged again (kept)", properties: {
+            source: string, agreement: { type: "object", properties: { agreed: number, total: number, falsePass: number, falseFail: number } },
+            missedOnPick: { type: "number", description: "The pick's calls the person graded worse than production's that the judge did not" }, instructions: { type: "number", description: "The person's notes the judge read" },
+          } },
         },
       },
       decision: DECISION,
