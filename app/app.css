@@ -180,6 +180,7 @@ details summary { cursor: pointer; font-size: 13.5px; color: var(--link); margin
 .btn.danger { color: var(--error); }
 .btn.danger:hover { background: color-mix(in srgb, var(--error) 6%, var(--surface)); border-color: color-mix(in srgb, var(--error) 30%, var(--line)); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.stack { display: grid; gap: 12px; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .row:first-child { padding-top: 0; }

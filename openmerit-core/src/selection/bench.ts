@@ -31,7 +31,7 @@ const partText = (part: Part): string => {
 };
 
 /** A stored call's input as the judge reads it: its system instructions, then each message by role. */
-function describeInput(input: Input): string {
+export function describeInput(input: Pick<Input, "call">): string {
   const instructions: unknown = input.call.attributes["gen_ai.system_instructions"], sent: unknown = input.call.attributes["gen_ai.input.messages"];
   const system = Array.isArray(instructions) ? (instructions as Part[]).map(partText).join("") : "";
   const messages = Array.isArray(sent) ? sent as ChatMessage[] : [];

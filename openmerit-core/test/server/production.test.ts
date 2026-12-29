@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { JsonTraceSerializer } from "@opentelemetry/otlp-transformer";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
-import { bundle, caller, catalogue, fakeModels, LOCAL_TOKEN, startApp, stop, TICKETS, waitFor, writerCalls, type App } from "./helpers.ts";
+import { bundle, caller, catalogue, fakeModels, LOCAL_TOKEN, pairGrade, signedInPerson, startApp, stop, TICKETS, waitFor, writerCalls, type App } from "./helpers.ts";
 
 /** `count` single calls of `task`, each in its own run, on the bundle's tickets; production answered each with its queue, capitalized and with a full stop. */
 async function send(app: App, key: string, task: string, count: number): Promise<void> {
@@ -29,8 +29,10 @@ async function send(app: App, key: string, task: string, count: number): Promise
 }
 
 type Trial = { model: string; stage: string; judge: string; passed: boolean; losses: number; floor: number; counted: number; counts: Record<string, number> };
-type Production = { method: string; runs: number; replayable: number; trials: Trial[] };
-type Done = { status: string; notices: string[]; result: { status: string; reason: string; pick: { model: string; total: number; passes: number; savingPerCallUsd: number | null } | null; baseline: { model: string; total: number }; basedOn: string[]; edit: { edits: { after: string }[] }; production?: Production } };
+type Calibration = { source: string; agreement: { agreed: number; total: number; falsePass: number; falseFail: number }; missedOnPick: number; instructions: number };
+type Production = { method: string; runs: number; replayable: number; trials: Trial[]; calibration?: Calibration };
+type Question = { id: string; prompt: string; detail: string; card: { answers: { output: string }[] } };
+type Done = { status: string; phase: string; notices: string[]; questions: Question[]; result: { status: string; reason: string; pick: { model: string; total: number; passes: number; savingPerCallUsd: number | null } | null; baseline: { model: string; total: number }; basedOn: string[]; edit: { edits: { after: string }[] }; confidence: { level: string } | null; production?: Production } };
 
 test("a task with enough stored production calls is measured on them, with no eval written, and one with too few is measured on an eval", async () => {
   const models = await fakeModels();
@@ -43,7 +45,23 @@ test("a task with enough stored production calls is measured on them, with no ev
 
     const started = await agent.tool("openmerit_recommend", { bundle: bundle(), environment: "acme/support" });
     assert.equal(started.isError, false, started.text);
-    const done = (await waitFor(() => agent.tool("openmerit_result", { job_id: started.data.job_id }), value => ["done", "failed", "stopped"].includes(String(value.data.status)), 180_000)).data as unknown as Done;
+    const read = (id: unknown) => agent.tool("openmerit_result", { job_id: id });
+    const ended = (value: { data: Record<string, unknown> }) => ["done", "failed", "stopped"].includes(String(value.data.status));
+
+    // The task's first run on its calls asks a person to check the judge: blind pairs of production's answer and a candidate's.
+    const asking = (await waitFor(() => read(started.data.job_id), value => ended(value) || value.data.phase === "grading", 180_000)).data as unknown as Done;
+    assert.equal(asking.phase, "grading", JSON.stringify(asking.notices));
+    assert.equal(asking.questions.length, 10);
+    assert.ok(asking.questions.every(question => question.card.answers.some(answer => /^[A-Z][a-z]+\.$/.test(answer.output))), "each pair holds production's answer");
+    assert.ok(!asking.questions.some(question => /\b[a-z0-9-]+\/[a-z0-9.-]+/.test(question.detail)), "no model is named");
+    // A coding agent's grades wait for the person, as other grades do.
+    const relayed = await agent.tool("openmerit_answer", { job_id: started.data.job_id, answers: { [asking.questions[0]!.id]: "both" } });
+    assert.equal(relayed.data.status, "needs_confirmation");
+    // The person grades in the web app, one with a note. Production's capitalized "Billing." is wrong by the strict truth, so the candidate's answer wins each pair.
+    const person = await signedInPerson(app);
+    const grades = Object.fromEntries(asking.questions.map((question, index) => [question.id, `${pairGrade(question.detail)}${index === 0 ? ": the queue name in lower case, nothing else" : ""}`]));
+    assert.equal((await person.api(`/api/runs/${started.data.job_id}/answers`, { method: "POST", body: JSON.stringify({ answers: grades }) })).status, 200);
+    const done = (await waitFor(() => read(started.data.job_id), ended, 120_000)).data as unknown as Done;
     const { result } = done;
     assert.equal(done.status, "done", JSON.stringify(done.notices));
     assert.equal(result.status, "picked", result.reason);
@@ -65,6 +83,15 @@ test("a task with enough stored production calls is measured on them, with no ev
     assert.match(result.reason, /sent 30 of your stored production calls, it lost 0 to production's answers/);
     assert.match(result.basedOn.join("\n"), /30 stored production calls of this task/);
     assert.equal(result.edit.edits.length, 1, "the code edit is proposed as for a run on an eval");
+    // The judge called every pair the same, and the person found no candidate answer worse: it agrees on all 10, so the verdict is trusted.
+    assert.deepEqual(production.calibration, { source: "this_run", agreement: { agreed: 10, total: 10, falsePass: 0, falseFail: 0 }, missedOnPick: 0, instructions: 0 });
+    assert.equal(result.confidence?.level, "high");
+
+    // The next run asks nothing: the judge reads the person's note and judges their kept pairs again.
+    const again = await agent.tool("openmerit_recommend", { bundle: bundle(), environment: "acme/support" });
+    const second = (await waitFor(() => read(again.data.job_id), value => ended(value) || value.data.phase === "grading", 180_000)).data as unknown as Done;
+    assert.equal(second.status, "done", JSON.stringify(second.notices));
+    assert.deepEqual(second.result.production?.calibration, { source: "kept", agreement: { agreed: 10, total: 10, falsePass: 0, falseFail: 0 }, missedOnPick: 0, instructions: 1 });
 
     // Five stored calls are too few: the run writes an eval and asks for its label check, and says why.
     const few = await agent.tool("openmerit_recommend", { bundle: bundle("ticket router"), environment: "acme/support" });

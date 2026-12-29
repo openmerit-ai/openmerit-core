@@ -19,7 +19,7 @@
 // The job's ledger bounds the spend: when it refuses a call, the method stops and returns its finished rounds.
 import { isDeepStrictEqual } from "node:util";
 import { tryOrder } from "../engine/provisional.ts";
-import type { Answer, Input, Option, SelectionInput, SelectionMethod, SelectionResult, Trial, Verdict } from "./index.ts";
+import type { Answer, Bench, Input, Option, SelectionInput, SelectionMethod, SelectionResult, Trial, Verdict } from "./index.ts";
 
 export const SCREEN_INPUTS = 15;
 export const CONFIRM_INPUTS = 30;
@@ -32,6 +32,8 @@ export const MIN_CONFIRM = 10;
 const PARALLEL = 5;
 const MATCHES = "Matches production's answer.";
 const clip = (text: string) => (text.length > 500 ? `${text.slice(0, 499)}…` : text);
+/** An answer as a run shows it to a person: its text, then each tool call, cut to 500 characters. */
+export const shownAnswer = (answer: Answer): string => clip([answer.text, ...answer.toolCalls.map(call => `[${call.name} ${call.arguments}]`)].join("\n"));
 
 /** Thrown out of a round: the job's ledger refused a call, or the current model cannot run these inputs. */
 class Stop extends Error { override readonly name = "Stop"; }
@@ -66,10 +68,25 @@ export function sameAnswer(a: Answer, b: Answer): boolean {
 }
 
 /** The strongest judge from none of the families, else one not from `avoid[0]`'s (the candidate's), else the strongest. */
-function judgeFor(judges: readonly Option[], avoid: readonly Option[]): Option {
+export function judgeFor(judges: readonly Option[], avoid: readonly Option[]): Option {
   if (!judges.length) throw new Error("pairwise-judge-v1 needs at least one judge model");
   const families = new Set(avoid.map(item => item.family));
   return judges.find(item => !families.has(item.family)) ?? judges.find(item => item.family !== avoid[0]?.family) ?? judges[0]!;
+}
+
+/**
+ * A candidate's answer against production's on one input, judged in both orders: lost only when it loses in both,
+ * contested when the verdict follows the order. Matching answers are "same" without a judge.
+ */
+export async function judgeAnswer(bench: Bench, item: Input, answer: Answer, judge: Option, tag: string): Promise<{ verdict: Verdict; reason?: string; costUsd: number }> {
+  if (sameAnswer(item.production, answer)) return { verdict: "same", reason: MATCHES, costUsd: 0 };
+  const first = await bench.compare(item, item.production, answer, judge, `${tag}/judge-1`);
+  const second = await bench.compare(item, answer, item.production, judge, `${tag}/judge-2`);
+  const costUsd = first.costUsd + second.costUsd;
+  if (first.preference === null || second.preference === null) return { verdict: "unjudged", reason: `The judge ${judge.model} gave no usable verdict.`, costUsd };
+  const lost = first.preference === "a" && second.preference === "b", won = first.preference === "b" && second.preference === "a";
+  const flipped = first.preference !== "same" && first.preference === second.preference;
+  return lost ? { verdict: "worse", costUsd } : won ? { verdict: "better", costUsd } : flipped ? { verdict: "contested", reason: "The verdict followed the order the answers were shown in.", costUsd } : { verdict: "same", costUsd };
 }
 
 const budgetRefused = (error: unknown) => error instanceof Error && error.name === "BudgetRefused";
@@ -94,15 +111,9 @@ export const pairwiseJudge: SelectionMethod = {
 
     /** An answer against production's on one input, judged in both orders. */
     const judged = async (item: Input, answer: Answer, judge: Option, tag: string): Promise<{ verdict: Verdict; reason?: string }> => {
-      if (sameAnswer(item.production, answer)) return { verdict: "same", reason: MATCHES };
-      const first = await bench.compare(item, item.production, answer, judge, `${tag}/judge-1`);
-      result.spentUsd += first.costUsd;
-      const second = await bench.compare(item, answer, item.production, judge, `${tag}/judge-2`);
-      result.spentUsd += second.costUsd;
-      if (first.preference === null || second.preference === null) return { verdict: "unjudged", reason: `The judge ${judge.model} gave no usable verdict.` };
-      const lost = first.preference === "a" && second.preference === "b", won = first.preference === "b" && second.preference === "a";
-      const flipped = first.preference !== "same" && first.preference === second.preference;
-      return lost ? { verdict: "worse" } : won ? { verdict: "better" } : flipped ? { verdict: "contested", reason: "The verdict followed the order the answers were shown in." } : { verdict: "same" };
+      const { costUsd, ...outcome } = await judgeAnswer(bench, item, answer, judge, tag);
+      result.spentUsd += costUsd;
+      return outcome;
     };
 
     // The current model's rerun of each input, sent once, and its verdict against production per judge.
@@ -146,7 +157,7 @@ export const pairwiseJudge: SelectionMethod = {
         answerUsd += attempt.costUsd; sent += 1;
         if (!attempt.ok && attempt.unavailable) { unavailable = attempt.reason; return null; }
         const outcome = attempt.ok ? await judged(item, attempt.answer, judge, tag) : { verdict: "failed" as const, reason: attempt.reason };
-        const shown = attempt.ok && outcome.reason !== MATCHES ? { answer: clip([attempt.answer.text, ...attempt.answer.toolCalls.map(call => `[${call.name} ${call.arguments}]`)].join("\n")) } : {};
+        const shown = attempt.ok && outcome.reason !== MATCHES ? { answer: shownAnswer(attempt.answer) } : {};
         return { item, outcome: { ...outcome, ...shown }, self: await selfVerdict(item, judge) };
       });
       if (unavailable !== null) return { unavailable };

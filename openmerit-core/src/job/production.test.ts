@@ -4,9 +4,10 @@ import type { Ledger } from "../engine/ledger.ts";
 import type { ModelClient } from "../ranking/clients.ts";
 import type { TaskBundle } from "../ranking/index.ts";
 import type { Option as SelectionOption, SelectionResult, Trial } from "../selection/index.ts";
+import { shownAnswer } from "../selection/index.ts";
 import type { Run } from "../traces/store.ts";
 import type { Option, Pool } from "./pool.ts";
-import { measureOnProduction, poolFor, productionConfidence, productionModels, productionStatus, productionSummary } from "./production.ts";
+import { calibrationPairs, calibrationQuestions, gradedCalibration, keptCalibration, measureOnProduction, poolFor, productionConfidence, productionModels, productionStatus, productionSummary } from "./production.ts";
 
 const option = (model: string, price: number, endpointModel = model): Option & { eci: number } => ({ key: model, model, endpoint: "openrouter", endpointModel, eci: 150, price, funding: "openmerit", inCatalogue: true });
 const current = option("openai/gpt-5", 10), cheap = option("google/flash", 1, "google/flash-001"), cheaper = option("deepseek/v4", 0.5), unused = option("meta/llama", 0.2);
@@ -67,4 +68,52 @@ test("a task with no readable calls falls back silently, and a rule the run cann
   assert.deepEqual(await measureOnProduction({ ...base, store: runs(0), blocked: "a latency limit" }), { kind: "eval", notice: null });
   const blocked = await measureOnProduction({ ...base, store: runs(3), blocked: "this task has a latency limit" });
   assert.equal(blocked.kind === "eval" && blocked.notice, "The trace store has 3 runs of this task, but this task has a latency limit, so this run measured on an eval.");
+});
+
+test("calibration asks first about the pick's calls the judge ruled on, lost before won and same, each call once, and shows production's answer as a candidate's is shown", () => {
+  const verdict = (inputId: string, value: Trial["verdicts"][number]["verdict"], answer?: string) => ({ inputId, verdict: value, ...(answer === undefined ? {} : { answer }) });
+  const inputs = ["c1", "c2", "c3", "c4", "c5"].map(id => ({ id, call: { attributes: { "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: `question ${id}` }] }] } }, production: id === "c4" ? { text: "p".repeat(600), toolCalls: [{ id: "t1", name: "route", arguments: "{}" }] } : { text: `prod ${id}`, toolCalls: [] } })) as unknown as Parameters<typeof calibrationPairs>[1];
+  const selection = result({
+    pick: as(cheap),
+    trials: [
+      trial(cheaper, "screen", { passed: false, verdicts: [verdict("c1", "worse", "x1"), verdict("c2", "contested", "x2")] }),
+      // c5 matched production without a judge, so it keeps no answer and checks nothing.
+      trial(cheap, "screen", { verdicts: [verdict("c3", "same", "y3"), verdict("c1", "better", "y1"), verdict("c4", "worse", "y4"), verdict("c5", "same")] }),
+    ],
+  });
+  const pairs = calibrationPairs(selection, inputs);
+  // c2 was contested: the judge decided nothing there, so a person's grade could not check it.
+  assert.deepEqual(pairs.map(pair => [pair.inputId, pair.model, pair.judged]), [["c4", "google/flash-001", "worse"], ["c1", "google/flash-001", "better"], ["c3", "google/flash-001", "same"]]);
+  // Cut and written like a candidate's answer, so its length or tool-call wording cannot say which side is production's.
+  assert.deepEqual([pairs[0]!.production, pairs[0]!.candidate], [shownAnswer({ text: "p".repeat(600), toolCalls: [{ id: "t1", name: "route", arguments: "{}" }] }), "y4"]);
+  assert.equal(pairs[0]!.production.length, 500);
+  assert.match(pairs[0]!.input, /question c4/);
+});
+
+test("a person's grades count against the judge only where they say whether the candidate lost, and are kept as two grades per call", () => {
+  const pairs = ["p1", "p2", "p3", "p4", "p5", "p6"].map((inputId, at) => ({ inputId, model: at < 3 ? "google/flash-001" : "deepseek/v4", endpoint: "openrouter", judged: (["same", "worse", "better", "same", "worse", "contested"] as const)[at]!, input: "in", production: `prod ${inputId}`, candidate: `cand ${inputId}` }));
+  const questions = calibrationQuestions({ task: "triage" }, pairs, "job7");
+  assert.ok(questions.every(question => question.id.startsWith("grade_triage_calibrate_")), "grade IDs, which a coding agent cannot answer alone");
+  const candidateSide = (index: number) => (questions[index]!.card.answers[0]!.output.startsWith("cand") ? "a" : "b");
+  const productionOnly = (index: number) => (candidateSide(index) === "a" ? "only_b" : "only_a");
+  const candidateOnly = (index: number) => (candidateSide(index) === "a" ? "only_a" : "only_b");
+  // p1: the judge called it the same, the person found the candidate wrong on the pick's call. p2: the judge found it worse, the person both right.
+  // p3: the judge found it better, the person agrees it did not lose. p4: they could not tell. p5: both wrong says neither lost.
+  // p6: the judge contested it, so it decided nothing to agree with.
+  const grades = { [questions[0]!.id]: { choice: productionOnly(0), note: "must name the queue" }, [questions[1]!.id]: { choice: "both" }, [questions[2]!.id]: { choice: candidateOnly(2) }, [questions[3]!.id]: { choice: "unsure" }, [questions[4]!.id]: { choice: "neither" }, [questions[5]!.id]: { choice: productionOnly(5) } } as const;
+  const { calibration, keep } = gradedCalibration({ pairs, grades, questions, seed: "job7", current: "openai/gpt-5", pick: as(cheap), by: "user_1", instructions: 0 });
+  assert.deepEqual(calibration.agreement, { agreed: 1, total: 3, falsePass: 1, falseFail: 1 });
+  assert.equal(calibration.missedOnPick, 1);
+  assert.deepEqual(keep.map(grade => [grade.caseKey, grade.role, grade.model, grade.verdict]), [
+    ["call:p1", "current", "openai/gpt-5", "good"], ["call:p1", "candidate", "google/flash-001", "bad"],
+    ["call:p2", "current", "openai/gpt-5", "good"], ["call:p2", "candidate", "google/flash-001", "good"],
+    ["call:p3", "current", "openai/gpt-5", "bad"], ["call:p3", "candidate", "google/flash-001", "good"],
+    ["call:p5", "current", "openai/gpt-5", "bad"], ["call:p5", "candidate", "deepseek/v4", "bad"],
+    ["call:p6", "current", "openai/gpt-5", "good"], ["call:p6", "candidate", "deepseek/v4", "bad"],
+  ]);
+  assert.deepEqual(keptCalibration([...keep, { ...keep[0]!, caseKey: "abc" }]).instructions, ["must name the queue"]);
+  const baseline = { ...productionModels(result({}), pool).baseline, total: 45 };
+  assert.equal(productionConfidence("picked", baseline, calibration)?.level, "low", "the person found the pick worse where the judge did not");
+  assert.equal(productionConfidence("picked", baseline, { ...calibration, missedOnPick: 0, agreement: { agreed: 9, total: 10, falsePass: 1, falseFail: 0 } })?.level, "high");
+  assert.equal(productionConfidence("picked", baseline, { ...calibration, missedOnPick: 0, agreement: { agreed: 8, total: 10, falsePass: 1, falseFail: 1 } })?.level, "medium");
 });

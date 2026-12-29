@@ -27,7 +27,8 @@ import { runEval } from "../eval/runner.ts";
 import type { Harness } from "../harness/harness.ts";
 import { agreementOf, beforeAndAfter, PAIRS, criteriaOf, disagrees, gradesOf, pairQuestions, pickPairs, readPairGrade, type Agreement, type CaseAnswer, type Pair, type PairCard, type PairChoice, type Sample, type SampleGrade, sampleOf } from "../eval/loop.ts";
 import { buildPool, OPENROUTER, regionNotice, type EndpointInfo, type Option, type Pool, type Provisional } from "./pool.ts";
-import { measureOnProduction, poolFor, productionBasedOn, productionConfidence, productionModels, productionStatus, productionSummary, type ProductionOutcome } from "./production.ts";
+import { calibrationQuestions, gradedCalibration, keptCalibration, measureOnProduction, MIN_CALIBRATION_PAIRS, poolFor, productionBasedOn, productionConfidence, productionModels, productionStatus, productionSummary, recheckCalibration, selectionOption, type Calibration, type ProductionOutcome } from "./production.ts";
+import { traceBench } from "../selection/index.ts";
 import type { TraceStore } from "../traces/store.ts";
 import { confidenceOf, paybackCalls, proposeEdit, renderMarkdown, type AgentEvalSummary, type Fix, type JobResult, type MeasuredModel } from "./report.ts";
 
@@ -233,7 +234,7 @@ export interface JobHost<S extends JobStepContext> {
     config: { mode: "hosted" | "self-hosted"; appUrl: string; openrouter: { apiKey: string | null }; models: { caseWriter: string; judge: string; secondJudge: string }; limits: { defaultJobBudgetUsd: number } };
     fetch: typeof fetch;
     /** The trace store, whose stored calls of a task the job measures on when it keeps enough; null when the server keeps no traces. */
-    traces: (() => Promise<{ store: Pick<TraceStore, "runs"> } | null>) | null;
+    traces: (() => Promise<{ store: Pick<TraceStore, "runs" | "span"> } | null>) | null;
     /** Runs an agent end to end on its agent cases; null when the agent has no eval. */
     agentEval: (input: { accountId: string; environment: string; agent: string }) => ((assignment: ReadonlyMap<string, { model: string; endpoint: string }>) => Promise<AgentRun>) | null;
   };
@@ -455,11 +456,13 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
     // 2a. Production calls. A task the trace store keeps enough single calls of is measured on them by a selection
     // method (src/selection), which replays them on cheaper models and has a judge compare each answer with production's,
     // in place of an eval. A task's own eval command comes first; with too few calls the job says why and measures on an eval.
-    // A job that took steps past here before this version replays without it.
-    const productionVersion = await ctx.getVersion("production-calls", 2);
-    const production = productionVersion === 2 && !command ? await ctx.step({
+    // A job that took steps past here before this version replays without it; one recorded at version 2 asks no calibration.
+    // Calibration: a run a person started, on a task nobody has calibrated, asks them to grade pairs the judge ruled on;
+    // a task with kept pairs has the judge, with their notes, judge those pairs again instead.
+    const productionVersion = await ctx.getVersion("production-calls", 3);
+    const production = productionVersion >= 2 && !command ? await ctx.step({
       name: "production", timeout: 0, maxRetries: INTERRUPTIONS,
-      run: async (s): Promise<(Extract<ProductionOutcome, { kind: "measured" }> & { pool: Pool; poolSize: { ranked: number; unplaced: number }; catalogueVersion: string }) | null> => {
+      run: async (s): Promise<(Extract<ProductionOutcome, { kind: "measured" }> & { pool: Pool; poolSize: { ranked: number; unplaced: number }; catalogueVersion: string; ask?: boolean; recheck?: Calibration | null; retire?: string[]; instructions?: number }) | null> => {
         const { config, fetch, traces } = host.settings();
         if (!traces || !config.openrouter.apiKey) return null;
         // Rules the eval path enforces and this one does not yet: the data stays off OpenRouter, every switch needs the agent's eval, a latency limit.
@@ -479,17 +482,88 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
         for (const judge of judges) { const model = index.find(judge); if (model) priced[judge] = model; }
         const client = createClient(await keysFor(jobId, account, projectId), { fetch, model: model => priced[model] ?? null });
         s.state.phase = "ranking"; s.state.updatedAt = now();
+        const kept = productionVersion === 3 ? keptCalibration(await account.taskGrades(taskId)) : { grades: [], instructions: [] };
+        const ledger = jobLedger(account, jobId), scope = { accountId: input.accountId, projectId };
         const outcome = await measureOnProduction({
-          store: async () => (await traces())?.store ?? null, scope: { accountId: input.accountId, projectId }, bundle: sent, pool, client, ledger: jobLedger(account, jobId),
-          judges, key: `${jobId}/production`, seed: taskId, blocked, signal: s.abortSignal,
+          store: async () => (await traces())?.store ?? null, scope, bundle: sent, pool, client, ledger,
+          judges, key: `${jobId}/production`, seed: taskId, blocked, signal: s.abortSignal, instructions: kept.instructions,
         });
-        if (outcome.kind === "measured") return { ...outcome, pool: poolFor(outcome.selection, pool), poolSize: { ranked: pool.ranked.length, unplaced: pool.unplaced.length }, catalogueVersion: catalogue.version };
+        if (outcome.kind === "measured") {
+          // Fewer than MIN_CALIBRATION_PAIRS kept pairs whose calls the store still has, or a failed re-judge, ask the person
+          // again; the pairs whose calls are gone are retired then, and the rest keep their notes. A run stopped on its
+          // budget skips judging them, and a refused judge call leaves the result as measured.
+          let recheck: Calibration | null = null, stale = false, gone: string[] = [];
+          if (kept.grades.length && pool.baseline && outcome.selection.stopped !== "budget") {
+            try {
+              const store = (await traces())?.store;
+              const task = { name: sent.task, ...(sent.description ? { description: sent.description } : {}) };
+              const bench = traceBench({ client, ledger, task, instructions: kept.instructions, signal: s.abortSignal });
+              const judging = judges.map(model => ({ model, endpoint: OPENROUTER, eci: null, price: null, family: (model.split("/")[0] ?? model).toLowerCase() }));
+              if (store) {
+                const checked = await recheckCalibration({ grades: kept.grades, store, scope, bench, judges: judging, current: selectionOption(pool.baseline), pick: outcome.selection.pick, key: `${jobId}/calibration`, instructions: kept.instructions.length });
+                recheck = checked.calibration; gone = checked.gone;
+                stale = checked.readable < MIN_CALIBRATION_PAIRS;
+              }
+            } catch (error) {
+              if (s.abortSignal.aborted) throw error;
+              if (!(error instanceof BudgetRefused)) { console.error("Judging the kept calibration pairs again failed:", error); stale = true; }
+            }
+          }
+          const ask = productionVersion === 3 && s.state.input.kind === "run" && (!kept.grades.length || stale) && outcome.pairs.length >= MIN_CALIBRATION_PAIRS;
+          return { ...outcome, pairs: ask ? outcome.pairs : [], pool: poolFor(outcome.selection, pool), poolSize: { ranked: pool.ranked.length, unplaced: pool.unplaced.length }, catalogueVersion: catalogue.version, ask, recheck, retire: ask ? gone : [], instructions: kept.instructions.length };
+        }
         if (outcome.notice) s.state.notices.push(outcome.notice);
         s.state.phase = "cases"; s.state.updatedAt = now();
         return null;
       },
     }) : null;
     if (production) {
+      let calibration: Calibration | null = production.recheck ?? null;
+      if (production.ask) {
+        // The person grades each pair blind, one click each, as in a first run's grading; pairs they could not tell on count for nothing.
+        const questions = calibrationQuestions(sent, production.pairs, jobId);
+        const graded = await ctx.loop({
+          name: "calibrate", state: { grades: {} as Record<string, { choice: PairChoice; note?: string }>, by: null as string | null },
+          run: async (step, got) => {
+            const open = questions.filter(question => !got.grades[question.id]);
+            if (!open.length) return Loop.break(got);
+            await step.step("ask", async s => {
+              s.state.status = "needs_input"; s.state.phase = "grading"; s.state.questions = open; s.state.live = null; s.state.updatedAt = now();
+              s.state.notices = [...s.state.notices.filter(notice => !notice.startsWith("Check the judge: ")), `Check the judge: grade ${questions.length} calls your application made, each answered by production's model and a cheaper one, without knowing which is which. Your grades show how often the judge agrees with you, and your notes tell it what matters in later runs.`];
+              await host.account(s, s.state.input.accountId).jobUpdate({ jobId, status: "needs_input" });
+            });
+            const message = await step.queue.next("answer", { names: ["answers"] });
+            const next = await step.step("apply", async s => {
+              const grades = { ...got.grades }, problems: string[] = [];
+              for (const question of open) {
+                const answer = message.body.answers[question.id];
+                if (answer === undefined) continue;
+                const read = readPairGrade(answer);
+                if (read) grades[question.id] = read;
+                else problems.push(`${question.id}: answer both, only_a, only_b, neither or unsure, with an optional note after a colon, such as "only_a: B missed the refund"`);
+              }
+              if (questions.every(question => grades[question.id]?.choice === "unsure")) {
+                for (const question of questions) delete grades[question.id];
+                problems.push("every call: grade at least one; OpenMerit cannot check the judge on answers nobody could judge");
+              }
+              s.state.questions = []; s.state.status = "running"; s.state.phase = "ranking"; s.state.updatedAt = now();
+              s.state.notices = [...s.state.notices.filter(notice => !notice.startsWith("Answer not used: ")), ...problems.map(problem => `Answer not used: ${problem}`)];
+              await host.account(s, s.state.input.accountId).jobUpdate({ jobId, status: "running" });
+              return { grades, by: message.body.by ?? got.by };
+            });
+            return Loop.continue(next);
+          },
+        });
+        const checked = gradedCalibration({ pairs: production.pairs, grades: graded.grades, questions, seed: jobId, current: production.pool.baseline!.model, pick: production.selection.pick, by: graded.by, instructions: 0 });
+        await ctx.step("calibrate-keep", async s => {
+          // Earlier pairs whose calls left the store go; the others stay with their notes, beside the new ones.
+          const account = host.account(s, s.state.input.accountId);
+          if (production.retire?.length) await account.retireTaskGrades({ taskId, caseKeys: production.retire });
+          await account.addTaskGrades({ taskId, grades: checked.keep });
+          s.state.notices = s.state.notices.filter(notice => !notice.startsWith("Check the judge: "));
+        });
+        calibration = checked.calibration;
+      }
       await ctx.step({
         name: "production-action", timeout: 60_000,
         run: async s => {
@@ -497,7 +571,7 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           const spent = await account.spent({ jobId });
           const index = catalogueIndex(await host.catalogue(s));
           const { selection, read, pool } = production;
-          const summary = productionSummary(selection, read);
+          const summary = productionSummary(selection, read, calibration);
           const { baseline, candidates, pick } = productionModels(selection, pool);
           const status = productionStatus(selection);
           const chosen = status === "picked" ? pick : null;
@@ -509,9 +583,9 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
             search: { pool: production.poolSize.ranked, unplaced: production.poolSize.unplaced, samples: [], finalists: [], challengers: [], shortfall: null }, agentEval: null,
             edit: option ? proposeEdit(sent, option, pool.baseline!.endpoint, index.find) : { edits: [], instructions: null },
             basedOn: productionBasedOn(summary), approval: chosen ? approvalQuestion(sent.task, sent.current.model, chosen) : null,
-            confidence: productionConfidence(status, baseline),
+            confidence: productionConfidence(status, baseline, calibration), ...(calibration ? { agreement: calibration.agreement } : {}),
             spend: { openmeritUsd: spent.openmeritUsd, customerUsd: spent.customerUsd }, guardrails,
-            notices: [...s.state.notices, ...summary.notes], fixes: [...(s.state.fixes ?? []), ...(refused ? tie(refusalFix(refused), refused) : [])],
+            notices: [...s.state.notices, ...summary.notes, ...(chosen && calibration?.missedOnPick ? [`You graded ${chosen.model}'s answer worse than production's on ${calibration.missedOnPick === 1 ? "a call" : `${calibration.missedOnPick} calls`} the judge counted as no worse: read ${calibration.missedOnPick === 1 ? "it" : "them"} on the run's page before you switch.`] : [])], fixes: [...(s.state.fixes ?? []), ...(refused ? tie(refusalFix(refused), refused) : [])],
             reportUrl: `${host.settings().config.appUrl}/r/${jobId}/`, catalogueVersion: production.catalogueVersion,
             cases: { total: summary.replayable, fromExamples: 0, written: 0 }, production: summary,
           };
@@ -1115,9 +1189,9 @@ export async function runTaskJob<S extends JobStepContext>(ctx: JobContext<S>, h
           const accepted = { version: evalVersion!, caseKeys: cases.map(item => caseKey(item.input)) };
           await ctx.step("accepted", async s => {
             s.state.notices.push(`Your grades accepted the eval as version ${accepted.version}: later runs measure on it, and check its judge against your grades.`);
-            // The grades stay with the task. Cases the eval no longer has take theirs with them.
+            // The grades stay with the task. Cases the eval no longer has take theirs with them; production-call grades (`call:`) are not the eval's and stay.
             const account = host.account(s, s.state.input.accountId), keep = new Set(accepted.caseKeys);
-            await account.retireTaskGrades({ taskId, caseKeys: (await account.taskGrades(taskId)).map(item => item.caseKey).filter(key => !keep.has(key)) });
+            await account.retireTaskGrades({ taskId, caseKeys: (await account.taskGrades(taskId)).map(item => item.caseKey).filter(key => !keep.has(key) && !key.startsWith("call:")) });
           });
         }
       }
