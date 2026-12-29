@@ -204,12 +204,17 @@ function job(spec: Spec, id: string, at: string, outcome: Outcome): JobView {
 // The review tagger's runs on its stored production calls: one measured, whose judge a person checked, and one
 // waiting for that check, which shows calibration's blind pairs.
 const REVIEWS = [
-  ["The technician arrived an hour late and never apologised.", "negative", "negative"],
+  // Only answers that differ reach the judge, so a person is asked only about those: a real disagreement or a wording one.
+  ["The technician arrived an hour late and never apologised.", "negative", "Negative."],
   ["The plumber was polite but the leak came back the next day. Would book again.", "mixed", "positive"],
   ["Your billing team charged us twice and took a week to refund it. The price was fair though.", "mixed", "negative"],
   ["The installer did fine, nothing special.", "mixed", "neutral"],
-  ["Dana at the front desk went above and beyond on a Sunday night. Five stars.", "positive", "positive"],
-  ["The repair crew quoted one price and billed another.", "negative", "negative"],
+  ["Dana at the front desk went above and beyond on a Sunday night. Five stars.", "positive", "Positive"],
+  ["The repair crew quoted one price and billed another.", "negative", "negative (billing complaint)"],
+  ["The booking app kept rescheduling, three times in one week. Two stars, generous.", "negative", "mixed"],
+  ["Your call centre solved it on the first visit. Mixed feelings honestly.", "mixed", "Mixed"],
+  ["The driver explained everything clearly and cleaned up after.", "positive", "positive."],
+  ["The new thermostat was okay, though the wait on hold was long.", "mixed", "Mixed: fine product, long hold."],
 ] as const;
 function productionRuns(runs: Run[], reports: Record<string, Report>, jobs: Record<string, JobView>): void {
   const measured = "job_20261229_rev0prod1", waiting = "job_20261229_rev0cal02", task = "Review sentiment tagger";
@@ -222,7 +227,7 @@ function productionRuns(runs: Run[], reports: Record<string, Report>, jobs: Reco
     ...base, jobId: measured, task, createdAt: "2026-12-29T10:58:00Z", status: "picked",
     pick: { model: pick.model, endpoint: pick.endpoint, endpointModel: pick.endpointModel, passes: 45, total: 45, costPerCallUsd: 0.0000286, savingPerCallUsd: 0.000193, paybackCalls: 1017 },
     top: [pick], baseline: current, candidates: [glm, pick], agentEval: null, nearMisses: [],
-    edit: { edits: [{ file: "src/reviews.ts", line: 8, before: "\"openai/gpt-5-mini\"", after: "\"deepseek/deepseek-v4-flash-0731\"" }], instructions: null },
+    edit: { edits: [{ file: "src/sentiment.ts", line: 6, before: "\"openai/gpt-5-mini\"", after: "\"deepseek/deepseek-v4-flash-0731\"" }], instructions: null },
     basedOn: ["Cases: 50 stored production calls of this task, sent again to each model (pairwise-judge-v1)", "Grader: a judge from another model family than the two it compares, asked which answer is better in both orders, with the current model's own rerun as the bar"],
     confidence: { level: "high", reasons: [], next: null }, agreement: { agreed: 9, total: 10, falsePass: 0, falseFail: 1 },
     cases: { total: 50, fromExamples: 0, written: 0 }, notices: [], fixes: [], spend: { openmeritUsd: 0.2, customerUsd: 0 },
@@ -301,7 +306,8 @@ export function tonicUltra(): State {
     tasks.push({ id: spec.id, environment: spec.env, agent: spec.agent ?? null, name: spec.name, currentModel: spec.model, pick, status, watching: (spec.state ?? "watching") === "watching", state: spec.state ?? "watching", idleSince: spec.idleSince ?? null, lastRunAt: latest?.at ?? null, lastJobId: shown?.id ?? null, monthlySavingUsd: saving });
   }
   productionRuns(runs, reports, jobs);
-  tasks.push({ id: "review-sentiment", environment: ENV.reviews, agent: null, name: "Review sentiment tagger", currentModel: "openai/gpt-5-mini", pick: "deepseek/deepseek-v4-flash-0731", status: "needs_input", watching: true, state: "watching", idleSince: null, lastRunAt: "2026-12-29T12:05:00Z", lastJobId: "job_20261229_rev0cal02", monthlySavingUsd: 23 });
+  // The production runs are the task's latest: a pick on its stored calls, then a run asking a person to check the judge.
+  Object.assign(tasks.find((item) => item.id === "review-sentiment")!, { pick: "deepseek/deepseek-v4-flash-0731", status: "needs_input", lastRunAt: "2026-12-29T12:05:00Z", lastJobId: "job_20261229_rev0prod1", monthlySavingUsd: 11 });
   runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const ordered = tasks.slice().sort((a, b) => (b.lastRunAt ?? "").localeCompare(a.lastRunAt ?? ""));
   return {
