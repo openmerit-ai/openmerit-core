@@ -169,7 +169,8 @@ export function loadConfig(env: Env = process.env): Config {
       // An empty OPENMERIT_GITHUB_APP_SLUG turns the GitHub App way of adding a repository off; a self-hosted server has no Clerk GitHub sign-in.
       appSlug: mode === "hosted" ? (env.OPENMERIT_GITHUB_APP_SLUG ?? "openmeritai").trim() || null : null,
       // Both set: Switch opens a pull request as the app. A self-hosted server can use a GitHub App of its own.
-      app: env.OPENMERIT_GITHUB_APP_ID?.trim() && env.OPENMERIT_GITHUB_APP_PRIVATE_KEY?.trim() ? { id: env.OPENMERIT_GITHUB_APP_ID.trim(), privateKey: env.OPENMERIT_GITHUB_APP_PRIVATE_KEY.trim() } : null,
+      // The key may continue in OPENMERIT_GITHUB_APP_PRIVATE_KEY_2: a Rivet secret holds at most 1024 bytes, and a GitHub App's key is about 1700.
+      app: env.OPENMERIT_GITHUB_APP_ID?.trim() && env.OPENMERIT_GITHUB_APP_PRIVATE_KEY?.trim() ? { id: env.OPENMERIT_GITHUB_APP_ID.trim(), privateKey: (env.OPENMERIT_GITHUB_APP_PRIVATE_KEY + (env.OPENMERIT_GITHUB_APP_PRIVATE_KEY_2 ?? "")).trim() } : null,
     },
     subscriptions: {
       chatgpt: {
