@@ -185,7 +185,12 @@ export interface ComparedAnswer { output: string; pass: boolean; reason?: string
 export interface Decision { jobId: string; taskId: string; decision: "approved" | "declined"; change: string; by: string; name: string | null; email: string | null; at: string }
 
 // GET /api/runs/:id: the saved report once the job has one, with the user's decision on its change.
-export interface Report extends JobResult { jobId: string; task: string; createdAt: string; decision?: Decision | null }
+export interface Report extends JobResult { jobId: string; task: string; createdAt: string; decision?: Decision | null; pullRequest?: PullRequestState }
+
+// GET or POST /api/runs/:id/pull-request: the pull request the OpenMerit GitHub App opened for an approved switch.
+export interface PullRequest { number: number; url: string; state: "open" | "closed" | "merged"; branch: string }
+// What the run page knows: the pull request (null when none is open yet) or why GitHub could not say.
+export type PullRequestState = { pr: PullRequest | null; error: string | null };
 
 // A job's question. In Try this model's grading (phase "grading") each is one case's pair of answers, the current model's
 // and a cheaper model's as A and B in a random order, without the models or the eval's own grades: card lays out the task,

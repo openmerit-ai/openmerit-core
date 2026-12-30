@@ -168,6 +168,8 @@ export function loadConfig(env: Env = process.env): Config {
       cloneTimeoutMs: number(env.OPENMERIT_REPO_CLONE_SECONDS, 120) * 1000,
       // An empty OPENMERIT_GITHUB_APP_SLUG turns the GitHub App way of adding a repository off; a self-hosted server has no Clerk GitHub sign-in.
       appSlug: mode === "hosted" ? (env.OPENMERIT_GITHUB_APP_SLUG ?? "openmeritai").trim() || null : null,
+      // Both set: Switch opens a pull request as the app. A self-hosted server can use a GitHub App of its own.
+      app: env.OPENMERIT_GITHUB_APP_ID?.trim() && env.OPENMERIT_GITHUB_APP_PRIVATE_KEY?.trim() ? { id: env.OPENMERIT_GITHUB_APP_ID.trim(), privateKey: env.OPENMERIT_GITHUB_APP_PRIVATE_KEY.trim() } : null,
     },
     subscriptions: {
       chatgpt: {

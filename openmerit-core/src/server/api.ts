@@ -14,6 +14,7 @@ import { LEVELS, type Guardrails, type Level } from "./engine.ts";
 import { explain, type JobResult } from "../job/report.ts";
 import { bundleProblem, DEFAULT_PROJECT, redactBundle, rerunJob, runTask, settleOrphans, taskIdFor } from "./start.ts";
 import { appInstallations } from "./github.ts";
+import { canPush, findPullRequest, openPullRequest, pullRequestText } from "./pull-request.ts";
 import type { ConfirmationView, EvalSpec, EvalView } from "./actors/account.ts";
 import { OPENROUTER } from "../job/pool.ts";
 import type { Answers } from "./actors/job.ts";
@@ -469,6 +470,39 @@ export function apiRoutes(deps: AppDeps) {
       if (!recorded) return json(409, { error: "The decision on this run was already recorded.", decision });
       if (decision.decision === "approved") await client.task.get([who.accountId, view.taskId]).adopt({ model: pick.endpoint === OPENROUTER ? pick.model : pick.endpointModel, endpoint: pick.endpoint === OPENROUTER ? null : pick.endpoint, edits: result.edit.edits });
       return json(200, { decision, model: pick.model });
+    }
+    // The pull request that applies an approved switch, as the OpenMerit GitHub App, on the repository whose review found the
+    // task (its environment is that repository's owner/name). POST opens it, or returns the one already open; GET finds it.
+    if ((match = /^\/api\/runs\/([\w-]+)\/pull-request$/.exec(path)) && (method === "POST" || method === "GET")) {
+      const app = config.github.app;
+      if (!app) return error(503, "Pull requests are off on this server: it has no OpenMerit GitHub App key (OPENMERIT_GITHUB_APP_ID and OPENMERIT_GITHUB_APP_PRIVATE_KEY).");
+      const row = await account.job(match[1]!);
+      if (!row) return error(404, "No such run in this account.");
+      const task = await account.task(row.taskId);
+      const repo = task && (await account.repos(task.projectId)).find(item => item.fullName.toLowerCase() === task.environment.toLowerCase());
+      if (!task || !repo) return error(409, "This task did not come from a repository added to the project, so OpenMerit does not know where to open a pull request.");
+      const policy = (await account.resolveGuardrails({ projectId: task.projectId, environment: task.environment, agent: task.agent, taskId: task.id })).effective.actionPolicy;
+      if (policy === "instructions_only") return error(409, "This task's guardrails ask for instructions only, so OpenMerit opens no pull request.");
+      if (method === "GET") {
+        const found = await findPullRequest(app, config.github.apiUrl, repo.fullName, row.id);
+        return found.ok ? json(200, { pullRequest: found.value }) : error(502, found.error);
+      }
+      const decision = await account.decision(row.id);
+      if (decision?.decision !== "approved") return error(409, "Switch to the recommended model first: a pull request applies an approved switch.");
+      // Anyone can add a public repository to a project, so the app writes only for a member who could push the change
+      // themselves. A self-hosted server has one person, who configured its GitHub App.
+      if (config.mode === "hosted") {
+        const token = await deps.auth?.githubToken(who.userId).catch(() => null) ?? null;
+        if (!token) return error(403, `Connect GitHub on Account settings: OpenMerit opens a pull request on ${repo.fullName} only for a member who can push to it.`);
+        const allowed = await canPush(token, config.github.apiUrl, repo.fullName);
+        if (!allowed.ok) return error(502, allowed.error);
+        if (!allowed.value) return error(403, `Your GitHub account cannot push to ${repo.fullName}, so OpenMerit opens no pull request there for you. Ask someone who can to open it from this page.`);
+      }
+      const result = (await client.job.get([row.id]).status()).result;
+      if (!result?.pick) return error(409, "This run proposes no change.");
+      const text = pullRequestText({ task: task.name, result, runUrl: `${config.appUrl}/r/${encodeURIComponent(row.id)}/`, decidedBy: decision.name });
+      const opened = await openPullRequest(app, config.github.apiUrl, { repo: repo.fullName, jobId: row.id, ...text, edits: result.edit.edits });
+      return opened.ok ? json(201, { pullRequest: opened.value }) : error(409, opened.error);
     }
     if ((match = /^\/api\/runs\/([\w-]+)\/share$/.exec(path)) && method === "POST") {
       if (!config.keyEncryptionKey) return error(503, "Share links are not available yet: the app has no key-encryption key.");

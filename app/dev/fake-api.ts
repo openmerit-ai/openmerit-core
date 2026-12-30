@@ -8,6 +8,10 @@
 import { GUARDRAIL_KINDS, LEVELS, resolveGuardrails, type Guardrails, type Level } from "../../openmerit-core/src/engine/guardrails.ts";
 import type { Decision, DeletedTask, Endpoint, IngestKey, Project, EvalAccepted, EvalCase, EvalDraft, EvalRevision, EvalSpec, EvalView, GitHubAccess, JobView, LiveProgress, MeasuredModel, Me, Repo, RepoReview, Report, Run, Spend, Subscriptions, Task, TaskOutput } from "../api.ts";
 import { tonicUltra } from "./tonic-ultra.ts";
+import type { PullRequest } from "../api.ts";
+
+// The pull requests the preview's GitHub App opened, by scenario and run, until the preview restarts.
+const pullRequests = new Map<string, PullRequest>();
 
 // A task's eval in the fake: the accepted one, any draft under review, and the task's output shape.
 export interface FakeEval { accepted: Omit<EvalAccepted, "runs">; draft: EvalRevision | null; output: TaskOutput }
@@ -474,6 +478,21 @@ export function createFakeApi(options: { appUrl?: string } = {}): (request: Requ
       if (task) task.decision = found.decision;
       if (task && found.decision.decision === "approved") Object.assign(task, { currentModel: found.pick.model, status: "switched" });
       return json(200, { decision: found.decision, model: found.pick.model });
+    }
+    // As the cloud app does, with the GitHub App on every added repository: the approved switch's pull request.
+    if ((match = /^\/api\/runs\/([\w-]+)\/pull-request$/.exec(path)) && (method === "GET" || method === "POST")) {
+      const found = state.reports[match[1] ?? ""];
+      const task = found && state.tasks.find((item) => item.id === state.runs.find((run) => run.id === found.jobId)?.taskId);
+      if (!found || !task) return error(404, "No such run in this account.");
+      if (!/^[\w.-]+\/[\w.-]+$/.test(task.environment)) return error(409, "This task did not come from a repository added to the project, so OpenMerit does not know where to open a pull request.");
+      const key = `${name ?? ""}/${found.jobId}`;
+      if (method === "GET") return json(200, { pullRequest: pullRequests.get(key) ?? null });
+      if (found.decision?.decision !== "approved") return error(409, "Switch to the recommended model first: a pull request applies an approved switch.");
+      if (!found.edit.edits.length) return error(409, "This change has no line to edit: the model is not a string in the code, so there is nothing for a pull request to change.");
+      const number = 412 + pullRequests.size;
+      const pr = pullRequests.get(key) ?? { number, url: `https://github.com/${task.environment}/pull/${number}`, state: "open" as const, branch: `openmerit/${found.jobId}` };
+      pullRequests.set(key, pr);
+      return json(201, { pullRequest: pr });
     }
     // As the cloud app does: run the task again, after setting its budget per job when budgetUsd is given.
     if ((match = /^\/api\/runs\/([\w-]+)\/rerun$/.exec(path)) && method === "POST") {

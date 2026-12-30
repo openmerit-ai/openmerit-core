@@ -1,4 +1,4 @@
-import { ApiError, type ComparedAnswer, type Endpoint, type Fix, type PairCard, type JobView, type MeasuredModel, type Production, type ProductionVerdict, type Question, type Report } from "../api.ts";
+import { ApiError, type PullRequest, type PullRequestState, type ComparedAnswer, type Endpoint, type Fix, type PairCard, type JobView, type MeasuredModel, type Production, type ProductionVerdict, type Question, type Report } from "../api.ts";
 import { liveText } from "../live.ts";
 import { date, endpointName, html, setEndpoints, model, modelName, per1k, plural, seconds, usd, type Html } from "../html.ts";
 import type { Ctx, View } from "../view.ts";
@@ -178,12 +178,27 @@ export const decisionButtons = (jobId: string): Html => html`<p class="task-acti
 export async function decide(target: HTMLElement, ctx: Ctx): Promise<void> {
   const approved = target.dataset.approved === "true", jobId = target.dataset.job ?? "";
   const ok = await ctx.confirm(approved
-    ? { title: "Switch to the recommended model?", body: "OpenMerit records your decision and measures the task on the new model from now on. Apply the code edit yourself or ask your coding agent: it reads your decision.", confirm: "Switch" }
+    ? { title: "Switch to the recommended model?", body: "OpenMerit records your decision and measures the task on the new model from now on. When the task came from a repository the OpenMerit GitHub App can write to, it opens a pull request with the code edit; otherwise apply it yourself or ask your coding agent, which reads your decision.", confirm: "Switch" }
     : { title: "Keep the current model?", body: "OpenMerit records your decision. The task keeps its model and its watch.", confirm: "Keep" });
   if (!ok) return;
   await ctx.api.send("POST", `/api/runs/${encodeURIComponent(jobId)}/decision`, { approved });
-  ctx.toast(approved ? "Switch recorded." : "Kept the current model.");
+  if (!approved) ctx.toast("Kept the current model.");
+  else if (!(await openPullRequest(jobId, ctx))) ctx.toast("Switch recorded.");
   await ctx.refresh();
+}
+
+// Opens the switch's pull request as the OpenMerit GitHub App. False when there is none to open, which a switch does not
+// need: no GitHub App key on this server, a task from no added repository, instructions-only guardrails, or no line to edit.
+async function openPullRequest(jobId: string, ctx: Ctx): Promise<boolean> {
+  try {
+    const opened = await ctx.api.send<{ pullRequest: PullRequest }>("POST", `/api/runs/${encodeURIComponent(jobId)}/pull-request`, {});
+    ctx.toast(`Switch recorded. Pull request #${opened.pullRequest.number} is open.`);
+    return true;
+  } catch (failure) {
+    if (failure instanceof ApiError && (failure.status === 503 || (failure.status === 409 && /did not come from a repository|instructions only|no line to edit/.test(failure.message)))) return false;
+    ctx.toast(`Switch recorded, but the pull request did not open: ${failure instanceof Error ? failure.message : String(failure)}`);
+    return true;
+  }
 }
 
 const again = () => html`<p style="margin-top: 10px"><button class="btn" type="button" data-action="rerun">Run again</button></p>`;
@@ -311,9 +326,20 @@ function change(report: Report): Html {
           <div class="add">+ ${edit.after}</div>
         </div>`)}
         ${instructions ? html`<div class="card notice"><p>${prose(instructions)}</p></div>` : ""}
-        ${report.decision ? html`<p style="margin-top: 10px"><span class="pill ${report.decision.decision === "approved" ? "good" : "tag"}">${report.decision.decision === "approved" ? "Approved" : "Declined"}</span> <span class="sub">${decisionText(report.decision)}</span></p>`
+        ${report.decision ? html`<p style="margin-top: 10px"><span class="pill ${report.decision.decision === "approved" ? "good" : "tag"}">${report.decision.decision === "approved" ? "Approved" : "Declined"}</span> <span class="sub">${decisionText(report.decision)}</span></p>${pullRequestLine(report)}`
           : report.approval ? html`<p class="note">Decide here or in your coding agent. Switching records the new model for the task; your coding agent, or you, applies the code edit.</p>${decisionButtons(report.jobId)}` : html`<p class="note">Your coding agent received this change with the result.</p>`}
       </div>`;
+}
+
+// The approved switch's pull request: a link with its state, or the button that opens it (again) with GitHub's reason.
+function pullRequestLine(report: Report): Html {
+  const state = report.pullRequest;
+  if (!state) return html``;
+  if (state.pr) {
+    const label = { open: "Open", merged: "Merged", closed: "Closed" }[state.pr.state];
+    return html`<p class="note"><span class="pill ${state.pr.state === "merged" ? "good" : "tag"}">${label}</span> <a href="${state.pr.url}" target="_blank" rel="noopener">Pull request #${state.pr.number}</a> applies this change.</p>`;
+  }
+  return html`<p class="note">${state.error ? html`${state.error} ` : "No pull request applies this change. Unless your coding agent already applied it, OpenMerit can open one. "}<button class="btn" type="button" data-action="pullRequest">Open a pull request</button></p>`;
 }
 
 // The failed run's card: why the current model could not run, and the button that starts the task again.
@@ -464,6 +490,14 @@ export const runView: View<Data> = {
     // asked for again while the cloud app wakes after a deploy, as Connections does.
     const [data, endpoints] = await Promise.all([retried(() => api.get<Data>(`/api/runs/${encodeURIComponent(id ?? "")}`)), api.get<Endpoint[]>("/api/endpoints").catch((): Endpoint[] => [])]);
     setEndpoints(endpoints);
+    // An approved switch with lines to edit: its pull request, which GitHub keeps. A server without the GitHub App (503) or a
+    // task from no added repository (409) has none to show; any other refusal is shown, with the button to try again.
+    if (!isLive(data) && data.decision?.decision === "approved" && data.edit.edits.length) {
+      const found = await api.get<{ pullRequest: PullRequest | null }>(`/api/runs/${encodeURIComponent(data.jobId)}/pull-request`)
+        .then((got): PullRequestState => ({ pr: got.pullRequest, error: null }))
+        .catch((failure: unknown): PullRequestState | undefined => (failure instanceof ApiError && (failure.status === 503 || failure.status === 409) ? undefined : { pr: null, error: failure instanceof Error ? failure.message : String(failure) }));
+      if (found) data.pullRequest = found;
+    }
     return data;
   },
   title,
@@ -471,6 +505,11 @@ export const runView: View<Data> = {
   actions: {
     async decide(target, _data, ctx) {
       await decide(target, ctx);
+    },
+    async pullRequest(_target, data, ctx) {
+      if (isLive(data)) return;
+      await openPullRequest(data.jobId, ctx);
+      await ctx.refresh();
     },
     // Run again, or raise the task's budget per job and run again: both spend, so both confirm first.
     async rerun(_target, data, ctx) {
