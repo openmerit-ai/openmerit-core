@@ -41,7 +41,7 @@
 <p>Every tool is in the <a href="/docs/mcp/">MCP docs</a>; the CLI has a <a href="/docs/client-commands/">command for each</a>, for scripts and agents without MCP.</p>
 
 <h2 id="harness">What powers the reasoning</h2>
-<p>Your coding agent reads the code with its own model; OpenMerit doesn&rsquo;t read your repository. On a server you run yourself, OpenMerit writes the test cases with <a href="/docs/install/#connect-the-harness">the harness you connect</a>, built on <a href="https://pi.dev">Pi</a>: your Claude login, a ChatGPT sign-in or an API key. Candidates run on OpenRouter or your own endpoints, with your keys.</p>
+<p>Your coding agent reads the code with its own model. Self-hosted, your code never goes through OpenMerit&rsquo;s servers: your coding agent and the model provider you connect read it. OpenMerit Cloud reads a GitHub repository only when you connect it and ask for a review. On a server you run yourself, OpenMerit writes the test cases with <a href="/docs/install/#connect-the-harness">the harness you connect</a>, built on <a href="https://pi.dev">Pi</a>: your Claude login, a ChatGPT sign-in or an API key. Candidates run on OpenRouter or your own endpoints, with your keys.</p>
 
 <h2 id="clients">Other MCP clients and OpenMerit Cloud</h2>
 <p>If neither CLI is installed, setup prints the stdio command to register with another client. A client that speaks MCP over HTTP can connect to <code>https://openmerit.ai/mcp</code> for OpenMerit Cloud, or to a self-hosted server&rsquo;s <code>/mcp</code>.</p>
