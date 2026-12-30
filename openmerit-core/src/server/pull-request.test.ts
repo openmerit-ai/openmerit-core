@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { appJwt, applyEdits, canPush, checkedEdits, findPullRequest, openPullRequest, type GitHubAppConfig } from "./pull-request.ts";
+import type { ProductionSummary } from "../job/production.ts";
+import type { MeasuredModel } from "../job/report.ts";
+import { appJwt, applyEdits, canPush, checkedEdits, findPullRequest, openPullRequest, pullRequestText, type GitHubAppConfig } from "./pull-request.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const app: GitHubAppConfig = { id: "123456", privateKey: privateKey.export({ type: "pkcs1", format: "pem" }).toString() };
@@ -163,4 +165,14 @@ test("a review's edit names the whole line, and only its model literal changes; 
   const nothing = await openPullRequest(app, API, input, applied.fetcher);
   assert.ok(!nothing.ok && /no longer has|already has this change/.test(nothing.error));
   assert.ok(!applied.calls.some(call => call.startsWith("POST /repos/acme/app/git/")), "no empty commit or branch");
+});
+
+test("the description puts each model's quality under that model, worded for cases or for production calls", () => {
+  const baseline = { model: "openai/gpt-5-mini", passes: 36, total: 36, costPerCallUsd: 0.0004 } as MeasuredModel;
+  const pick = { model: "deepseek/deepseek-v4-flash", endpoint: "openrouter", endpointModel: "deepseek/deepseek-v4-flash", passes: 11, total: 12, costPerCallUsd: 0.00004, savingPerCallUsd: null, paybackCalls: null };
+  const result = { baseline, pick, confidence: null, edit: { edits: [edit], instructions: null } };
+  const row = (body: string) => body.split("\n").find(line => line.startsWith("| Quality"));
+  assert.equal(row(pullRequestText({ task: "Sentiment", result, runUrl: "https://app.test/r/j/", decidedBy: null }).body), "| Quality | 36/36 cases passed | 11/12 cases passed |");
+  const production = { ...result, production: {} as ProductionSummary };
+  assert.equal(row(pullRequestText({ task: "Sentiment", result: production, runUrl: "https://app.test/r/j/", decidedBy: null }).body), "| Quality | 36/36 as good when sent again | 11/12 production calls as good |");
 });

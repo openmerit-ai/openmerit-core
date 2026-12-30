@@ -240,14 +240,18 @@ const per1k = (usd: number | null) => (usd === null ? "unknown" : `$${(usd * 100
 /** The pull request's title and description: the switch, what it rests on, the edits and the run that has the evidence. */
 export function pullRequestText(input: { task: string; result: Pick<JobResult, "baseline" | "pick" | "confidence" | "production" | "edit">; runUrl: string; decidedBy: string | null }): { title: string; body: string } {
   const { result } = input, pick = result.pick!, current = result.baseline?.model ?? "the current model";
-  const measured = result.production ? `${pick.passes} of ${pick.total} of your stored production calls as good as ${current}'s answers` : `${pick.passes}/${pick.total} cases passed, against ${result.baseline ? `${result.baseline.passes}/${result.baseline.total}` : "unknown"} for ${current}`;
+  // Each model's result in its own column, worded as the run page words it.
+  const base = result.baseline;
+  const quality = result.production
+    ? [base ? `${base.passes}/${base.total} as good when sent again` : "unknown", `${pick.passes}/${pick.total} production calls as good`]
+    : [base ? `${base.passes}/${base.total} cases passed` : "unknown", `${pick.passes}/${pick.total} cases passed`];
   const body = [
     `OpenMerit measured cheaper models on **${input.task}**${input.decidedBy ? `, and ${input.decidedBy} chose to switch` : ""}.`,
     "",
     `| | ${current} | ${pick.model} |`,
     "|---|---|---|",
     `| Per 1,000 calls | ${per1k(result.baseline?.costPerCallUsd ?? null)} | ${per1k(pick.costPerCallUsd)} |`,
-    `| Quality | | ${measured} |`,
+    `| Quality | ${quality[0]} | ${quality[1]} |`,
     ...(result.confidence ? ["", `Confidence: **${result.confidence.level}**.${result.confidence.reasons.length ? ` ${result.confidence.reasons.join(" ")}` : ""}`] : []),
     "",
     "Changes:",
