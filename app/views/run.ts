@@ -191,8 +191,9 @@ export async function decide(target: HTMLElement, ctx: Ctx): Promise<void> {
 // need: no GitHub App key on this server, a task from no added repository, instructions-only guardrails, or no line to edit.
 async function openPullRequest(jobId: string, ctx: Ctx): Promise<boolean> {
   try {
-    const opened = await ctx.api.send<{ pullRequest: PullRequest }>("POST", `/api/runs/${encodeURIComponent(jobId)}/pull-request`, {});
-    ctx.toast(`Switch recorded. Pull request #${opened.pullRequest.number} is open.`);
+    // No toast: the refreshed Change card shows the approval and the open pull request where the person clicked, and a
+    // toast would cover the models table below it.
+    await ctx.api.send<{ pullRequest: PullRequest }>("POST", `/api/runs/${encodeURIComponent(jobId)}/pull-request`, {});
     return true;
   } catch (failure) {
     if (failure instanceof ApiError && (failure.status === 503 || (failure.status === 409 && /did not come from a repository|instructions only|no line to edit/.test(failure.message)))) return false;
