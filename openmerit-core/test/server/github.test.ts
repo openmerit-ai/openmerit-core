@@ -557,7 +557,7 @@ describe("GitHub repositories", () => {
   });
 
   test("a checkout holds a symlink as a plain file and no .git directory, and a clone that grows past the size limit stops", async () => {
-    const config: GitHubConfig = { apiUrl: github.api, gitUrl: github.git, maxBytes: 200 * 1024 * 1024, cloneTimeoutMs: 20_000, appSlug: null };
+    const config: GitHubConfig = { apiUrl: github.api, gitUrl: github.git, maxBytes: 200 * 1024 * 1024, cloneTimeoutMs: 20_000, appSlug: null, app: null };
     let seen = "";
     await withCheckout({ fullName: "acme/public-app", branch: "main", token: null, config }, async checkout => {
       seen = checkout.root;

@@ -1,7 +1,8 @@
 // GitHub repositories an account adds for review. It parses what the user pasted, checks access
 // with GitHub's free REST API, shallow-clones the default branch into a temporary sandbox directory,
 // reviews the checkout and deletes it. Read-only: OpenMerit sends GitHub only GET requests and git's
-// fetch, and never pushes, opens a pull request or writes to a repository. Nothing in a checkout runs:
+// fetch, and never pushes or writes to a repository here; pull-request.ts opens the pull request that applies a switch a
+// person approved, as the OpenMerit GitHub App. Nothing in a checkout runs:
 // git runs no hooks, checks symlinks out as plain files and gets no secret in its environment.
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { reviewRepo } from "../review/index.ts";
 import { inventoryTasks, readInventory } from "../review/inventory.ts";
 import { isSupportFile, scanRepo, type ScanResult } from "../review/scan.ts";
 import type { TaskBundle } from "../ranking/index.ts";
+import type { GitHubAppConfig } from "./pull-request.ts";
 
 export interface GitHubConfig {
   /** GitHub's REST API, https://api.github.com. Tests point it at a fake. */
@@ -26,6 +28,8 @@ export interface GitHubConfig {
   cloneTimeoutMs: number;
   /** The OpenMerit GitHub App's slug (github.com/apps/<slug>), whose installations let a user signed in with GitHub pick repositories; null hides that way of adding one. */
   appSlug: string | null;
+  /** The OpenMerit GitHub App's ID and private key, with which it opens pull requests; null turns pull requests off. */
+  app: GitHubAppConfig | null;
 }
 
 export interface RepoRef { owner: string; name: string }

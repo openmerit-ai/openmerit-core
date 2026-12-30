@@ -64,7 +64,7 @@ function githubSection(github: GitHubAccess, params: URLSearchParams): Html {
         <p style="margin-top: 12px">${install("Install on another account or organization")}</p></div>`;
   return html`<section aria-labelledby="github">
       <h2 id="github">GitHub</h2>
-      <p class="note" style="margin: -2px 0 8px">The OpenMerit GitHub App reads code only: Contents read-only. OpenMerit never pushes or opens a pull request. Each project adds the repositories it reviews in Project settings.</p>
+      <p class="note" style="margin: -2px 0 8px">The OpenMerit GitHub App reads code to review it. When you switch a task to a cheaper model, it opens a pull request with that one-line change on its own branch, if your organization granted it Contents and Pull requests write access; it never pushes to an existing branch or merges. Each project adds the repositories it reviews in Project settings.</p>
       ${back}${body}
     </section>`;
 }

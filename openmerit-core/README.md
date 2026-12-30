@@ -207,6 +207,7 @@ Removing `~/.openmerit` deletes the CLI's sign-in, the harness connection and Ch
 | --- | --- |
 | The task bundle your coding agent sends (its prompt, tools, examples and code references) | The server the CLI uses: your machine when self-hosted, openmerit.ai when signed in |
 | Cases and answers | OpenRouter, to write cases, run candidates and judge; and your own endpoints, on the models you allow. A run on stored production calls sends those calls the same way, and its report keeps up to 300 characters of a model's answer on the calls a person may want to read |
+| The change that applies a switch you approved (openmerit.ai, or a server with its own GitHub App) | The task's GitHub repository, as a pull request the OpenMerit GitHub App opens on a branch of its own, with the run's evidence; only when the app can write there |
 | The CLI's sign-in and server token | Your machine, mode 0600 |
 | Traces your application sends a self-hosted server (prompts, answers, tool calls, tokens and cost) | That server's trace database: `~/.openmerit/server/traces`, or your Postgres. Secrets in common formats are removed from prompts and answers before they are stored; they are not otherwise encrypted by OpenMerit. Ingest keys are stored only as hashes |
 | Feedback your coding agent sends with `openmerit_feedback` (openmerit.ai only) | OpenMerit's PostHog project, with your organization and user IDs and the coding agent's name, for the OpenMerit team to read. See [MCP](#mcp) |

@@ -119,7 +119,7 @@ export const projectView: View<Data> = {
 
     <section aria-labelledby="repos">
       <h2 id="repos">Repositories</h2>
-      <p class="note" style="margin: -2px 0 8px">OpenMerit copies the default branch into a temporary folder, reads it to find the model calls and write each task's spec, and deletes the copy. It never runs your code, pushes, or opens a pull request. It keeps where each model call is, the model it names, and the task specs, which quote the prompts, tool schemas and examples they were written from; not your files.</p>
+      <p class="note" style="margin: -2px 0 8px">OpenMerit copies the default branch into a temporary folder, reads it to find the model calls and write each task's spec, and deletes the copy. It never runs your code or pushes to your branches. When you switch a task to a cheaper model, the OpenMerit GitHub App opens a pull request with that one-line change, if it can write to the repository. It keeps where each model call is, the model it names, and the task specs, which quote the prompts, tool schemas and examples they were written from; not your files.</p>
       ${paid(me) ? "" : html`<div class="card notice warn" role="status" style="margin: 0 0 24px"><p>Reviewing a repository needs an active plan. ${repos.length ? "Your repositories stay listed with their last review. " : ""}<a href="/plan/">Choose a plan</a> to add or review one.</p></div>`}
       ${repos.length ? html`<div class="card">${repos.map((repo) => repoRow(repo, admin))}</div>` : html`<div class="card"><p class="sub">No repositories yet.${admin ? " Add one below." : ""}</p></div>`}
       ${githubPicker(data, admin, paid(me))}

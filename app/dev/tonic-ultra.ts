@@ -230,6 +230,7 @@ function productionRuns(runs: Run[], reports: Record<string, Report>, jobs: Reco
     edit: { edits: [{ file: "src/sentiment.ts", line: 6, before: "\"openai/gpt-5-mini\"", after: "\"deepseek/deepseek-v4-flash-0731\"" }], instructions: null },
     basedOn: ["Cases: 50 stored production calls of this task, sent again to each model (pairwise-judge-v1)", "Grader: a judge from another model family than the two it compares, asked which answer is better in both orders, with the current model's own rerun as the bar"],
     confidence: { level: "high", reasons: [], next: null }, agreement: { agreed: 9, total: 10, falsePass: 0, falseFail: 1 },
+    decision: null, approval: { id: "configure_review_sentiment_tagger", prompt: "Should OpenMerit configure this? Yes / No.", detail: "Review sentiment tagger: gpt-5-mini → deepseek/deepseek-v4-flash-0731 (openrouter)" },
     cases: { total: 50, fromExamples: 0, written: 0 }, notices: [], fixes: [], spend: { openmeritUsd: 0.2, customerUsd: 0 },
     production: {
       method: "pairwise-judge-v1", runs: 50, replayable: 50, refused: 0, multiCall: 0, notes: [],
