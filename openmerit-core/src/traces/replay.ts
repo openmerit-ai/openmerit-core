@@ -6,9 +6,12 @@
 // without the part: a candidate that never saw the file would be compared with an answer that did.
 // The same holds for a request whose tool calls and results do not pair up, which a provider
 // rejects, and for an answer production never finished.
+// A call that asked for JSON without a recorded schema, as OpenAI's `json_object` mode does, asks the
+// candidate the same way when its request says JSON, as that mode requires: otherwise its schema was
+// likely sent but not recorded, as the AI SDK's generateObject records it, and the call is refused.
 // Not sent as production sent it: temperature, stop sequences and reasoning level, which the client
-// does not take and which stay on the stored call; the answer schema on an Anthropic endpoint, as in
-// evals; and an empty tool result, which Pi sends as "(no tool output)".
+// does not take and which stay on the stored call; the answer schema and JSON mode on an Anthropic
+// endpoint, as in evals; and an empty tool result, which Pi sends as "(no tool output)".
 import type { Api, Context, ImageContent, Message as PiMessage, Model, TextContent, ToolCall as PiToolCall } from "@earendil-works/pi-ai";
 import { assistantMessage, completionOf, schemaOf, type Meter, type ModelClient } from "../ranking/clients.ts";
 import type { Completion, ToolCall } from "../ranking/types.ts";
@@ -24,6 +27,8 @@ export type ReplayRequest =
     context: Context;
     /** The JSON schema the call asked its answer in, when it asked for one. */
     schema?: object;
+    /** The call asked for any JSON object, without a schema. */
+    jsonObject?: true;
     /** The call's output token limit, when it set one. */
     maxTokens?: number;
     /** The request holds images, so only a model that takes them can be sent it. */
@@ -108,9 +113,13 @@ export function replayRequest(call: StoredCall, model: Model<Api>): ReplayReques
   const ended = answer.finish_reason ?? attributes["gen_ai.response.finish_reasons"]?.[0];
   if (ended && !FINISHED.includes(ended)) return refuse(`Production's answer did not finish (${ended}), so it is not one to compare with.`);
   const schema = attributes["openmerit.output.schema"], kind = attributes["gen_ai.output.type"];
-  if (kind && kind !== "text" && !(kind === "json" && schema)) return refuse(`It asked for ${kind} output${kind === "json" ? " without a recorded schema" : ""}, which a replay cannot ask for.`);
+  if (kind && kind !== "text" && kind !== "json") return refuse(`It asked for ${kind} output, which a replay cannot ask for.`);
+  const jsonObject = kind === "json" && !schema;
 
   const instructions = attributes["gen_ai.system_instructions"] ?? [];
+  if (jsonObject && ![instructions, ...input.map(message => message.parts)].some(parts => /json/i.test(textOf(parts)))) {
+    return refuse("It asked for JSON without a recorded schema, and its request does not say JSON, so its schema was likely sent but not recorded.");
+  }
   const unsendable = [
     ...faults(instructions, SENDABLE.system!),
     ...input.flatMap(message => (Object.hasOwn(SENDABLE, message.role) ? faults(message.parts, SENDABLE[message.role]!) : [`a ${message.role} message`])),
@@ -185,7 +194,7 @@ export function replayRequest(call: StoredCall, model: Model<Api>): ReplayReques
   return {
     ok: true,
     context: { ...(system ? { systemPrompt: system } : {}), messages, ...(tools.length ? { tools } : {}) },
-    ...(schema ? { schema } : {}), ...(maxTokens ? { maxTokens } : {}),
+    ...(schema ? { schema } : jsonObject ? { jsonObject: true as const } : {}), ...(maxTokens ? { maxTokens } : {}),
     images: input.some(message => message.parts.some(part => imageOf(part))),
     production: { text: textOf(answer.parts), toolCalls: callsOf(answer).map(item => ({ id: item.recorded ?? item.call.id, name: item.call.name, arguments: JSON.stringify(item.call.arguments) })) },
   };
@@ -205,7 +214,7 @@ export async function replay(input: { call: StoredCall; client: ModelClient; can
   // A model the catalogue does not know is sent no images: Pi would swap them for a placeholder.
   if (request.images && !model.input.includes("image")) return { outcome: "refused", reason: `Its request holds images, which ${candidate.model} is not known to take.` };
   const answer = await client.call(
-    { endpoint: candidate.endpoint, model: candidate.model, context: request.context, ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}), ...(request.schema ? { jsonSchema: request.schema } : {}) },
+    { endpoint: candidate.endpoint, model: candidate.model, context: request.context, ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}), ...(request.schema ? { jsonSchema: request.schema } : request.jsonObject ? { jsonObject: true } : {}) },
     { ledger: input.ledger, key: input.key, ...(input.signal ? { signal: input.signal } : {}) },
   );
   return { outcome: answer.ok ? "answered" : "failed", production: request.production, candidate: completionOf(answer) };
