@@ -12,6 +12,7 @@ import { braintrustFeedback, braintrustSpans, LANGFUSE_FIELDS, LANGFUSE_TYPES, l
 import { DEFAULT_RETENTION, type Scope } from "../traces/store.ts";
 import type { Feedback, StoredSpan } from "../traces/types.ts";
 import type { Traces } from "./ingest.ts";
+import { hasPlan, unpaid } from "./trace-limits.ts";
 
 export const SOURCES = ["langfuse", "braintrust"] as const;
 export type Source = (typeof SOURCES)[number];
@@ -44,7 +45,8 @@ const BRAINTRUST_PAGE = 200;
 const LEASE = "15 minutes";
 
 /** What an import needs from the server: its key-encryption key, and whether a private address may be read. */
-export interface ImportOptions { key: () => Buffer | null; allowPrivate: boolean; fetch?: typeof fetch; now?: () => Date }
+/** `plan`: the plan page when a sync needs the account to have an active plan (hosted), else null or absent. */
+export interface ImportOptions { key: () => Buffer | null; allowPrivate: boolean; plan?: string | null; fetch?: typeof fetch; now?: () => Date }
 
 /** An import as it is listed: never its secret key. */
 export interface Import {
@@ -336,8 +338,10 @@ export async function syncImport(traces: Traces, id: string, options: ImportOpti
     if (!held.length) throw new Released();
     counts.calls = 0; counts.feedback = 0;
   };
-  let error: string | null = null, released = false;
+  // unpaid: the account has no plan recorded; the import stays due, so the next check syncs it once the plan is.
+  let error: string | null = null, released = false, unpaidAccount = false;
   try {
+    if (options.plan && !(await hasPlan(traces.database, row.account_id))) { unpaidAccount = true; throw new SourceError(unpaid(options.plan)); }
     if (!key) throw new SourceError("This server has no key-encryption key, so it cannot read the import's secret key.");
     let secret: string;
     try { secret = decryptKey(key, aad(row.account_id), row.sealed_secret); }
@@ -362,8 +366,8 @@ export async function syncImport(traces: Traces, id: string, options: ImportOpti
   // A sync stopped by new rules leaves the import due, so the next check syncs it under them.
   // What was written since the last save still counts, as when a page's write is followed by a failed request.
   const [after] = await traces.database.query<Row>(`UPDATE openmerit.imports SET lease = NULL, lease_until = NULL, calls = calls + $6, feedback = feedback + $7,
-      last_sync_at = CASE WHEN $3 THEN NULL ELSE $4::timestamptz END, last_error = CASE WHEN $3 THEN last_error ELSE $5 END
-    WHERE id = $1 AND lease = $2 RETURNING ${COLUMNS}`, [id, lease, released, now.toISOString(), error, counts.calls, counts.feedback]);
+      last_sync_at = CASE WHEN $3 THEN NULL WHEN $8 THEN last_sync_at ELSE $4::timestamptz END, last_error = CASE WHEN $3 THEN last_error ELSE $5 END
+    WHERE id = $1 AND lease = $2 RETURNING ${COLUMNS}`, [id, lease, released, now.toISOString(), error, counts.calls, counts.feedback, unpaidAccount]);
   if (after) return view(after, now);
   return released ? (await traces.database.query<Row>(`SELECT ${COLUMNS} FROM openmerit.imports WHERE id = $1`, [id])).map(item => view(item, now))[0] ?? null : null;
 }

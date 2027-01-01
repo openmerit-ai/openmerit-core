@@ -11,7 +11,8 @@ import { planView } from "../views/plan.ts";
 import { grading, runView } from "../views/run.ts";
 import { runsView } from "../views/runs.ts";
 import { tasksView } from "../views/tasks.ts";
-import type { EvalDraft, EvalView, GitHubAccess, Repo, TaskDetail } from "../api.ts";
+import { pollDelay, tracesView } from "../views/traces.ts";
+import type { EvalDraft, EvalView, GitHubAccess, IngestKey, Repo, TaskDetail } from "../api.ts";
 
 // The pages render what the cloud app returns, as served by the local fake of its /api/*.
 const fake = createFakeApi();
@@ -427,4 +428,29 @@ test("a project adds GitHub repositories by URL, token or the member's GitHub co
   assert.equal((await send<EvalView>(`/api/tasks/${task.id}/eval`)).body.accepted, null, "approval accepts no eval: the first run grades one");
   assert.equal((await send(`/api/eval-drafts/${drafts[1]!.id}`, "DELETE")).status, 200);
   assert.deepEqual((await send<EvalDraft[]>("/api/eval-drafts")).body, []);
+});
+
+test("Traces makes ingest keys only on a plan, waits for the first call once a key exists, and says when the server keeps no traces", async () => {
+  const refused = await fake(new Request("https://openmerit.ai/api/ingest-keys", { method: "POST", headers: { authorization: "Bearer preview-noplan" }, body: JSON.stringify({ name: "claims-prod" }) }));
+  assert.equal(refused.status, 402);
+  const noplan = tracesView.render({ keys: [], records: 0 }, page(await account("noplan"))).__html;
+  assert.match(text({ __html: noplan }), /Traces need an active plan/);
+  assert.match(noplan, /type="submit" disabled>Make key/);
+
+  const made = await fake(new Request("https://openmerit.ai/api/ingest-keys", { method: "POST", headers: { authorization: "Bearer preview-tonic" }, body: JSON.stringify({ name: "reputation-prod" }) }));
+  assert.equal(made.status, 201);
+  const me = await account("tonic"), keys = await get<IngestKey[]>("/api/ingest-keys", "tonic");
+  assert.deepEqual(keys.map((key) => key.name), ["reputation-prod"]);
+  const waiting = text(tracesView.render({ keys, records: 0 }, page(me)));
+  assert.match(waiting, /Waiting for the first call/);
+  assert.match(waiting, /https:\/\/openmerit\.ai\/api\/otlp\/v1\/traces/);
+  assert.doesNotMatch(waiting, /Traces need an active plan/);
+
+  assert.match(text(tracesView.render({ keys: [], records: null }, page(me))), /This server keeps no traces/);
+
+  // Each look counts every record, so a project with records and only older keys is looked at every 30 seconds.
+  const now = Date.parse("2026-12-28T12:00:00Z"), key = (minutesAgo: number): IngestKey => ({ id: "ik_1", name: "prod", last4: "abcd", createdBy: "u", createdAt: new Date(now - minutesAgo * 60_000).toISOString() });
+  assert.equal(pollDelay(0, [key(600)], now), 3000);
+  assert.equal(pollDelay(5_000_000, [key(4)], now), 3000);
+  assert.equal(pollDelay(5_000_000, [key(6)], now), 30_000);
 });

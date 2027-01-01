@@ -14,8 +14,8 @@ test('the landing page, sign-in and their assets use the web Worker; retired Sco
   for(const path of ['/','/styles.css','/scout','/scout/','/scout/api/auth','/scout/api/session','/scout/sign-in.js','/favicon.svg','/assets/geist-sans.woff2','/assets/openmerit-og-v3.png','/playground/scout','/playground/scout/','/vs-routers','/vs-routers/','/find-a-cheaper-llm/','/evals-from-your-code/','/claude-code-and-codex/','/run-locally','/run-locally/','/contact-sales/','/contact-sales/thanks/','/contact-sales/api'])assert.equal(await(await router.fetch(new Request('https://openmerit.ai'+path),env)).text(),path);
   for(const path of ['/connect','/connect/','/connect/api/device'])assert.equal((await router.fetch(new Request('https://openmerit.ai'+path),env)).status,404,path);
 });
-test('legacy hosts redirect every method and path, including memo sign-in, to openmerit.ai', async () => {
-  for (const from of ['openmerit.site', 'www.openmerit.site', 'www.openmerit.ai']) {
+test('www.openmerit.ai redirects every method and path, including memo sign-in, to openmerit.ai', async () => {
+  for (const from of ['www.openmerit.ai']) {
     for (const [method, path] of [['GET', '/scout/?q=a%20b&ref=old'], ['POST', '/memo/auth/sign-in/email-otp']]) {
       const worker = withPrimaryDomain({ fetch() { throw new Error('Redirect reached application'); } });
       const result = await worker.fetch(new Request(`https://${from}${path}`, { method, ...(method === 'POST' ? { body: '{}' } : {}) }), {});
@@ -34,15 +34,6 @@ test('authentication retains bindings and secure session cookies', async () => {
   assert.match(result.headers.get('Set-Cookie'), /Secure; HttpOnly; SameSite=Lax/);
   assert.equal(await result.text(), '{"ok":true}');
 });
-test('public documents use .ai metadata and mail links while protected responses retain their status', async () => {
-  const worker = withPrimaryDomain({ fetch() { return new Response('<a href="mailto:invest@openmerit.site">Email</a><link rel="canonical" href="https://openmerit.site/memo/">', { status: 403, headers: { 'Content-Type': 'text/html', 'Cache-Control': 'private, no-store', 'ETag': 'old', 'Content-Length': '123' } }); } });
-  const result = await worker.fetch(new Request('https://openmerit.ai/memo/'), {});
-  assert.equal(result.status, 403);
-  assert.equal(result.headers.get('Cache-Control'), 'private, no-store');
-  assert.equal(result.headers.get('ETag'), null);
-  assert.equal(result.headers.get('Content-Length'), null);
-  assert.match(await result.text(), /invest@openmerit.ai/);
-});
 test('binary assets remain byte-identical', async () => {
   const data = new Uint8Array([0, 255, 24, 4]);
   const worker = withPrimaryDomain({ fetch() { return new Response(data, { headers: { 'Content-Type': 'image/png', 'ETag': 'image' } }); } });
@@ -59,18 +50,13 @@ test('memo routes preserve the protected service request, responses and session 
       status: 403, headers: { 'Cache-Control': 'private, no-store', 'Set-Cookie': cookie },
     });
   } } };
-  for (const host of ['openmerit.ai', 'openmerit.site']) {
+  for (const host of ['openmerit.ai']) {
     for (const path of ['/memo', '/memo/', '/memo/source.md', '/memo/readers/', '/memo/readers/export.csv', '/memo/auth/sign-in/email-otp', '/memo.css', '/memo-access.css', '/memo-access.js']) {
       const auth = path.startsWith('/memo/auth/');
       const request = new Request(`https://${host}${path}?ref=restore`, {
         method: auth ? 'POST' : 'GET', headers: { Origin: `https://${host}`, Cookie: 'session=existing' }, ...(auth ? { body: '{"email":"reader@example.com","otp":"123456"}' } : {}),
       });
       const result = await router.fetch(request, env);
-      if (host === 'openmerit.site') {
-        assert.equal(result.status, 308);
-        assert.equal(result.headers.get('location'), `https://openmerit.ai${path}?ref=restore`);
-        continue;
-      }
       assert.equal(result.status, 403);
       assert.equal(result.headers.get('cache-control'), 'private, no-store');
       assert.equal(result.headers.get('set-cookie'), cookie);
@@ -82,7 +68,7 @@ test('memo routes preserve the protected service request, responses and session 
 test('retired pages and APIs are offline on every public host', async () => {
   const { default: router } = await import('../domain-router.mjs');
   const env = new Proxy({}, { get(target, key) { assert.fail(`Retired routes must not call ${String(key)}`); } });
-  for (const host of ['openmerit.ai', 'www.openmerit.ai', 'openmerit.site', 'www.openmerit.site']) {
+  for (const host of ['openmerit.ai', 'www.openmerit.ai']) {
     for (const path of ['/index.html', '/scouting', '/playground', '/playground/', '/playground/other', '/playground/scout/extra', '/vs-routers/extra', '/run-locally/extra', '/run-locally.html', '/connections', '/docs/scout/', '/docs/install/extra', '/docs/scout/source.md', '/docs/manifest.json', '/memoir', '/memo-other/', '/memo.css/extra', '/memo-access.js.map', '/demo/', '/demo/api/session', '/demo/internal/abc/infer', '/engineering/', '/script.js', '/illustrations.js']) {
       for (const method of ['GET', 'HEAD', 'POST']) {
         let request = new Request(`https://${host}${path}`, { method });
@@ -93,7 +79,7 @@ test('retired pages and APIs are offline on every public host', async () => {
       }
     }
   }
-  for (const host of ['dash.openmerit.ai', 'dash.openmerit.site']) for (const path of ['/', '/api/snapshot', '/scout/']) {
+  for (const host of ['dash.openmerit.ai', 'openmerit.site', 'www.openmerit.site', 'dash.openmerit.site']) for (const path of ['/', '/memo/', '/api/snapshot', '/scout/']) {
     assert.equal((await router.fetch(new Request(`https://${host}${path}`), env)).status, 404);
   }
   const redirect = await router.fetch(new Request('https://www.openmerit.ai/scout/?q=hello'), env);
@@ -198,7 +184,6 @@ test('a page GET queues one cookieless $pageview; API, asset, non-GET, bot, pref
     await visit('https://openmerit.ai/', { method: 'HEAD' });
     await visit('https://openmerit.ai/', { method: 'POST', body: '{}' });
     await visit('https://openmerit.ai/missing');
-    await visit('https://openmerit.site/');
     await visit('https://www.openmerit.ai/');
     await visit('https://openmerit.ai/', { headers: { ...headers, 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)' } });
     await visit('https://openmerit.ai/', { headers: { ...headers, 'User-Agent': 'HeadlessChrome/130' } });

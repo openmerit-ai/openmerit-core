@@ -65,6 +65,22 @@ const JOB_PROPERTIES = {
       kind: string,
       agreement: { type: "object", properties: { agreed: number, total: number, falsePass: number, falseFail: number } },
       confidence: { type: ["object", "null"], properties: { level: { type: "string", description: "high, medium or low" }, reasons: strings, next: nullableString } },
+      production: {
+        type: "object", description: "Present when the run measured on the task's stored production calls instead of an eval: the calls it read and each candidate's rounds",
+        properties: {
+          method: string, runs: number, replayable: { type: "number", description: "Single calls that could be sent again" }, refused: number, multiCall: { type: "number", description: "Runs of more than one call, not measured on yet" },
+          trials: { type: "array", items: { type: "object", properties: {
+            model: string, endpoint: string, stage: { type: "string", description: "screen or confirm" }, judge: string, passed: { type: "boolean" },
+            losses: { type: "number", description: "Calls the candidate's answer lost to production's in both orders" }, floor: { type: "number", description: "Calls the current model's own rerun lost: the most a candidate may lose" }, counted: number,
+            counts: { type: "object", description: "Calls by verdict: same, better, worse, contested, unjudged, failed" },
+          } } },
+          notes: strings,
+          calibration: { type: "object", description: "A person's check of the judge: on the pairs graded in this run (source this_run), or the task's kept pairs judged again (kept)", properties: {
+            source: string, agreement: { type: "object", properties: { agreed: number, total: number, falsePass: number, falseFail: number } },
+            missedOnPick: { type: "number", description: "The pick's calls the person graded worse than production's that the judge did not" }, instructions: { type: "number", description: "The person's notes the judge read" },
+          } },
+        },
+      },
       decision: DECISION,
     },
   },

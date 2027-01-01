@@ -29,14 +29,6 @@
     {
       "pattern": "www.openmerit.ai",
       "custom_domain": true
-    },
-    {
-      "pattern": "openmerit.site/*",
-      "zone_id": "f4eb6a0586e7778ec5e6fa37bb8fa9e7"
-    },
-    {
-      "pattern": "www.openmerit.site/*",
-      "zone_id": "f4eb6a0586e7778ec5e6fa37bb8fa9e7"
     }
   ]
 }

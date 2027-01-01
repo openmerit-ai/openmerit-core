@@ -43,6 +43,8 @@ export interface Limits {
   reviewsPerHour: number;
   /** Most a repository review's model calls may cost on OpenMerit's OpenRouter key; the review stops there. */
   reviewBudgetUsd: number;
+  /** Calls and tool executions the OTLP endpoint takes per account and UTC day; past it, 429 until the next day. */
+  traceCallsPerDay: number;
   /** Longest a repository review's model calls may take, after the clone. */
   reviewMinutes: number;
 }
@@ -83,8 +85,11 @@ export interface Config {
   /** Lets customer endpoints use http:// and private hosts. Tests only. */
   allowPrivateEndpoints: boolean;
   limits: Limits;
-  /** Models on OpenMerit's OpenRouter key that write a task's cases, judge text answers and review a repository's code. */
-  models: { caseWriter: string; judge: string; reviewer: string };
+  /**
+   * Models on OpenMerit's OpenRouter key that write a task's cases, judge text answers and review a repository's code.
+   * `secondJudge`, from another family than `judge`, compares answers on production calls when `judge`'s family is one being compared.
+   */
+  models: { caseWriter: string; judge: string; secondJudge: string; reviewer: string };
   /** GitHub's API and git host, the clone limits and the OpenMerit GitHub App (github.ts). */
   github: GitHubConfig;
   /** A job still queued or running this long without a job actor had its start fail, and is marked failed. */
@@ -154,6 +159,7 @@ export function loadConfig(env: Env = process.env): Config {
       reviewsPerHour: number(env.OPENMERIT_REVIEWS_PER_HOUR, 20),
       reviewBudgetUsd: number(env.OPENMERIT_REVIEW_BUDGET_USD, 2),
       reviewMinutes: number(env.OPENMERIT_REVIEW_MINUTES, 15),
+      traceCallsPerDay: number(env.OPENMERIT_TRACE_CALLS_PER_DAY, 100_000),
     },
     github: {
       apiUrl: (env.OPENMERIT_GITHUB_API_URL || "https://api.github.com").replace(/\/$/, ""),
@@ -162,6 +168,9 @@ export function loadConfig(env: Env = process.env): Config {
       cloneTimeoutMs: number(env.OPENMERIT_REPO_CLONE_SECONDS, 120) * 1000,
       // An empty OPENMERIT_GITHUB_APP_SLUG turns the GitHub App way of adding a repository off; a self-hosted server has no Clerk GitHub sign-in.
       appSlug: mode === "hosted" ? (env.OPENMERIT_GITHUB_APP_SLUG ?? "openmeritai").trim() || null : null,
+      // Both set: Switch opens a pull request as the app. A self-hosted server can use a GitHub App of its own.
+      // The key may continue in OPENMERIT_GITHUB_APP_PRIVATE_KEY_2: a Rivet secret holds at most 1024 bytes, and a GitHub App's key is about 1700.
+      app: env.OPENMERIT_GITHUB_APP_ID?.trim() && env.OPENMERIT_GITHUB_APP_PRIVATE_KEY?.trim() ? { id: env.OPENMERIT_GITHUB_APP_ID.trim(), privateKey: (env.OPENMERIT_GITHUB_APP_PRIVATE_KEY + (env.OPENMERIT_GITHUB_APP_PRIVATE_KEY_2 ?? "")).trim() } : null,
     },
     subscriptions: {
       chatgpt: {
@@ -170,7 +179,7 @@ export function loadConfig(env: Env = process.env): Config {
         apiUrl: env.OPENMERIT_CODEX_API_URL || null,
       },
     },
-    models: { caseWriter: env.OPENMERIT_CASE_WRITER_MODEL || "anthropic/claude-sonnet-5.5", judge: env.OPENMERIT_JUDGE_MODEL || "anthropic/claude-sonnet-5.5", reviewer: env.OPENMERIT_REVIEWER_MODEL || "anthropic/claude-sonnet-5.5" },
+    models: { caseWriter: env.OPENMERIT_CASE_WRITER_MODEL || "anthropic/claude-sonnet-5.5", judge: env.OPENMERIT_JUDGE_MODEL || "anthropic/claude-sonnet-5.5", secondJudge: env.OPENMERIT_SECOND_JUDGE_MODEL || "google/gemini-4-carbon", reviewer: env.OPENMERIT_REVIEWER_MODEL || "anthropic/claude-sonnet-5.5" },
     orphanAfterMs: number(env.OPENMERIT_ORPHAN_AFTER_MS, 2 * 60 * 1000),
     idleAfterMs: number(env.OPENMERIT_IDLE_DAYS, 30) * 24 * 60 * 60 * 1000,
     traces: env.OPENMERIT_CAPTURE_DATABASE_URL ? { databaseUrl: env.OPENMERIT_CAPTURE_DATABASE_URL } : mode === "self-hosted" ? { directory: join(dataDir, "traces") } : null,

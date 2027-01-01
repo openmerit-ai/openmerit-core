@@ -191,7 +191,8 @@ test("a call that cannot be sent as production sent it is refused with the reaso
   assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.messages": [{ ...says("A receipt."), finish_reason: "stop" }], "gen_ai.response.finish_reasons": ["length"] }), null, "the answer's own finish reason comes first");
   assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "reasoning", content: "Hm." }] }] }), "Its answer is empty, so there is nothing to compare with.");
   assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.messages": [says(" \n")] }), "Its answer is empty, so there is nothing to compare with.");
-  assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.type": "json" }), "It asked for json output without a recorded schema, which a replay cannot ask for.");
+  assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.type": "json" }), "It asked for JSON without a recorded schema, and its request does not say JSON, so its schema was likely sent but not recorded.");
+  assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.system_instructions": [{ type: "text", content: "Reply in json." }], "gen_ai.output.type": "json" }), null, "a request that says JSON, as json_object mode requires, is replayed in that mode");
   assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.type": "speech" }), "It asked for speech output, which a replay cannot ask for.");
   assert.equal(reason({ "gen_ai.input.messages": [user], "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "blob", modality: "image", mime_type: "image/png", content: PNG }] }] }), "Its answer holds image, which a replay cannot compare.");
 
@@ -264,6 +265,12 @@ test("a replay sends the stored call to another model once and returns its answe
   assert.equal(json.outcome, "answered");
   assert.deepEqual(seen[0]!.response_format, { type: "json_schema", json_schema: { name: "answer", strict: false, schema: { type: "object", properties: { queue: { type: "string" } } } } }, "the schema production asked its answer in");
   assert.equal(seen[0]!.max_tokens, 256, "the token limit production set");
+
+  seen.length = 0;
+  const { "openmerit.output.schema": _schema, ...jsonMode } = structured.attributes;
+  const object = await replay({ call: { ...structured, attributes: jsonMode }, ...on("talker") });
+  assert.equal(object.outcome, "answered");
+  assert.deepEqual(seen[0]!.response_format, { type: "json_object" }, "JSON asked for without a schema, as OpenAI's json_object mode, is asked for the same way");
 });
 
 test("a replay says whether the candidate answered, its endpoint failed, or nothing was sent", async () => {

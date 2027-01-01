@@ -171,6 +171,6 @@ test("a trace database that fails after it opened answers 503, which OTLP client
   const open = await traces();
   const { key } = await createIngestKey(open, { accountId: "account", projectId: "default" }, "app", "user");
   await open.database.close();
-  const response = await handleOtlp(new Request("http://localhost/api/otlp/v1/traces", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/x-protobuf" }, body: new Uint8Array() }), traces);
+  const response = await handleOtlp(new Request("http://localhost/api/otlp/v1/traces", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/x-protobuf" }, body: new Uint8Array() }), traces, { plan: null, callsPerDay: 100_000 });
   assert.equal(response.status, 503);
 });

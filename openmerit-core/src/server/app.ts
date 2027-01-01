@@ -3,21 +3,22 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createClient } from "rivetkit/client";
 import { apiRoutes, cors } from "./api.ts";
 import { LocalAuth, SESSION_COOKIE, type Auth } from "./auth.ts";
 import { planUpdate, type Billing } from "./billing.ts";
 import type { Config } from "./config.ts";
+import { serve, type Handler } from "./http.ts";
 import { handleFeedback, handleOtlp, tracesFrom, type OpenTraces } from "./ingest.ts";
 import { handleMcp } from "./mcp.ts";
+import { isActive, notePlan, refreshPlans, traceLimits } from "./trace-limits.ts";
 import { createRegistry, type AppClient, type Registry } from "./registry.ts";
 import { bundledCatalogue, setServices, type Services } from "./services.ts";
 
 /** `traces`: the trace store; the one `config.traces` names when absent, and none when null. */
 export interface AppDeps { client: AppClient; auth: Auth | null; billing: Billing | null; config: Config; traces?: OpenTraces | null }
-export type Handler = (request: Request) => Promise<Response>;
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
@@ -41,7 +42,13 @@ async function stripeWebhook(request: Request, deps: AppDeps): Promise<Response>
   catch (error) { return json(400, { error: error instanceof Error ? error.message : "Invalid signature" }); }
   const update = planUpdate(event);
   if (!update) return json(200, { received: true, ignored: event.type });
-  const applied = await deps.client.account.getOrCreate([update.accountId]).applyStripe(update);
+  const account = deps.client.account.getOrCreate([update.accountId]);
+  const applied = await account.applyStripe(update);
+  // The trace routes read the plan from the trace database: a new or cancelled subscription counts at once, not at the next hourly refresh.
+  if (deps.traces && deps.config.mode === "hosted") {
+    try { await notePlan((await deps.traces()).database, update.accountId, isActive((await account.info()).plan)); }
+    catch (error) { console.error("Recording a plan for traces failed:", error); }
+  }
   return json(200, { received: true, applied: applied.applied });
 }
 
@@ -116,8 +123,8 @@ export function createHandler(given: AppDeps): Handler {
       }
       if (path === "/mcp") return await handleMcp(request, deps);
       if (path === "/api/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, deps);
-      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, deps.traces);
-      if (path === "/api/feedback") return await handleFeedback(request, deps.traces);
+      if (path === "/api/otlp/v1/traces") return await handleOtlp(request, deps.traces, traceLimits(deps.config));
+      if (path === "/api/feedback") return await handleFeedback(request, deps.traces, traceLimits(deps.config));
       const answered = await api(request, url);
       if (answered) return answered;
       // Self-hosted, every other GET is the web app.
@@ -129,22 +136,6 @@ export function createHandler(given: AppDeps): Handler {
       return json(500, { error: "OpenMerit hit an internal error. Try again." }, path.startsWith("/api/") ? cors(request, deps) : {});
     }
   };
-}
-
-/** Serves a fetch-style handler on node:http. */
-export function serve(handler: Handler, port: number, host?: string): Promise<Server> {
-  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const headers = new Headers();
-    for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-    const method = req.method ?? "GET";
-    const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url ?? "/"}`, { method, headers, ...(method === "GET" || method === "HEAD" ? {} : { body: Buffer.concat(chunks) }) });
-    const response = await handler(request);
-    res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(Buffer.from(await response.arrayBuffer()));
-  });
-  return new Promise(resolve => server.listen(port, host, () => resolve(server)));
 }
 
 export interface StartOptions {
@@ -159,10 +150,13 @@ export interface StartOptions {
 export async function startApp(options: StartOptions): Promise<{ server: Server; url: string; client: AppClient; registry: Registry }> {
   // A self-hosted server bills nobody: no plan, no Checkout, no webhook, no meter events.
   const billing = options.config.mode === "hosted" ? options.billing : null;
+  const traces = tracesFrom(options.config), where = options.config.traces;
   setServices({
     config: options.config, billing, bundledCatalogue, refreshCatalogue: options.services?.refreshCatalogue ?? null,
     fetch: options.services?.fetch ?? fetch, agentEval: options.services?.agentEval ?? (() => null),
     githubToken: async userId => options.auth ? options.auth.githubToken(userId) : null,
+    // A job reads stored calls only from a store that exists: opening PGlite for a server that never took a trace would cost memory for nothing.
+    traces: traces && where ? async () => ("databaseUrl" in where || existsSync(where.directory) ? traces() : null) : null,
   });
   const registry = createRegistry(options.local);
   if (options.local) await registry.startAndWait();
@@ -170,7 +164,16 @@ export async function startApp(options: StartOptions): Promise<{ server: Server;
   const client: AppClient = options.local
     ? createClient<Registry>({ endpoint: `http://127.0.0.1:${options.local.port}`, token: options.local.token })
     : createClient<Registry>();
-  const deps: AppDeps = { client, auth: options.auth, billing, config: options.config };
+  const deps: AppDeps = { client, auth: options.auth, billing, config: options.config, traces };
+  // Hosted, the trace routes take only accounts with an active plan, which the ingest process reads from the trace database.
+  if (traces && options.config.mode === "hosted") {
+    const refresh = () => {
+      traces().then(open => refreshPlans(open.database, async accountId => isActive((await client.account.get([accountId]).info()).plan)))
+        .catch((error: unknown) => console.error("Recording plans for traces failed:", error));
+    };
+    setTimeout(refresh, 15_000).unref();
+    setInterval(refresh, 3_600_000).unref();
+  }
   const server = await serve(createHandler(deps), options.config.port, options.config.host);
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, client, registry };
 }

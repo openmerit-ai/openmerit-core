@@ -14,6 +14,7 @@ import { LEVELS, type Guardrails, type Level } from "./engine.ts";
 import { explain, type JobResult } from "../job/report.ts";
 import { bundleProblem, DEFAULT_PROJECT, redactBundle, rerunJob, runTask, settleOrphans, taskIdFor } from "./start.ts";
 import { appInstallations } from "./github.ts";
+import { canPush, findPullRequest, openPullRequest, pullRequestText } from "./pull-request.ts";
 import type { ConfirmationView, EvalSpec, EvalView } from "./actors/account.ts";
 import { OPENROUTER } from "../job/pool.ts";
 import type { Answers } from "./actors/job.ts";
@@ -21,6 +22,7 @@ import type { Case, TaskBundle } from "../ranking/index.ts";
 import { isSubscriptionProvider } from "./subscriptions.ts";
 import { createIngestKey, ingestKeyNameProblem, ingestKeys, revokeIngestKey, revokeIngestKeys } from "./ingest.ts";
 import { removeImports } from "./imports.ts";
+import { forgetAccount, planRefused, traceLimits } from "./trace-limits.ts";
 import type { EndpointKind } from "../ranking/index.ts";
 
 type Json = Record<string, unknown>;
@@ -239,12 +241,17 @@ export function apiRoutes(deps: AppDeps) {
     }
     if ((match = /^\/api\/projects\/([\w-]+)$/.exec(path)) && method === "DELETE") {
       const denied = admin(); if (denied) return denied;
-      const deleted = await account.deleteProject(match[1]!);
-      if (deleted.ok && deps.traces) {
-        const traces = await deps.traces(), scope = { accountId: who.accountId, projectId: match[1]! };
+      // Its traces go first, while the project can still be deleted again: a delete that fails partway is retried, not orphaned.
+      const id = match[1]!, deletable = id !== DEFAULT_PROJECT && (await account.projects()).some(item => item.id === id && !item.tasks);
+      const traces = deletable && deps.traces ? await deps.traces() : null, scope = { accountId: who.accountId, projectId: id };
+      if (traces) {
         await revokeIngestKeys(traces, scope);
         await removeImports(traces, scope);
+        await traces.store.forget(scope);
       }
+      const deleted = await account.deleteProject(id);
+      // Again, for spans a request or sync already under way wrote after the first pass.
+      if (deleted.ok && traces) await traces.store.forget(scope);
       return deleted.ok ? json(200, { deleted: true }) : error(deleted.status, deleted.error);
     }
 
@@ -259,6 +266,11 @@ export function apiRoutes(deps: AppDeps) {
       return json(202, heldReply(config, view));
     };
 
+    // How many model calls and tool executions the project's trace store holds, for Your data. 503 where the server keeps no traces.
+    if (path === "/api/traces" && method === "GET") {
+      if (!deps.traces) return error(503, "This server keeps no traces.");
+      return json(200, { calls: await (await deps.traces()).store.count({ accountId: who.accountId, projectId }) });
+    }
     // The project's ingest keys, which its applications' OpenTelemetry exporters send traces with. A new key is shown once.
     if (path === "/api/ingest-keys" || /^\/api\/ingest-keys\/[\w-]+$/.test(path)) {
       if (!deps.traces) return error(503, "This server keeps no traces: set OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.");
@@ -268,6 +280,8 @@ export function apiRoutes(deps: AppDeps) {
       if (path === "/api/ingest-keys" && method === "POST") {
         const name = (await body(request))?.name, problem = ingestKeyNameProblem(name);
         if (problem) return error(400, problem);
+        const refused = await planRefused(traces.database, who.accountId, traceLimits(deps.config), (await account.info()).plan);
+        if (refused) return error(402, refused);
         return json(201, await createIngestKey(traces, scope, String(name), who.userId));
       }
       if ((match = /^\/api\/ingest-keys\/([\w-]+)$/.exec(path)) && method === "DELETE") {
@@ -457,6 +471,39 @@ export function apiRoutes(deps: AppDeps) {
       if (decision.decision === "approved") await client.task.get([who.accountId, view.taskId]).adopt({ model: pick.endpoint === OPENROUTER ? pick.model : pick.endpointModel, endpoint: pick.endpoint === OPENROUTER ? null : pick.endpoint, edits: result.edit.edits });
       return json(200, { decision, model: pick.model });
     }
+    // The pull request that applies an approved switch, as the OpenMerit GitHub App, on the repository whose review found the
+    // task (its environment is that repository's owner/name). POST opens it, or returns the one already open; GET finds it.
+    if ((match = /^\/api\/runs\/([\w-]+)\/pull-request$/.exec(path)) && (method === "POST" || method === "GET")) {
+      const app = config.github.app;
+      if (!app) return error(503, "Pull requests are off on this server: it has no OpenMerit GitHub App key (OPENMERIT_GITHUB_APP_ID and OPENMERIT_GITHUB_APP_PRIVATE_KEY).");
+      const row = await account.job(match[1]!);
+      if (!row) return error(404, "No such run in this account.");
+      const task = await account.task(row.taskId);
+      const repo = task && (await account.repos(task.projectId)).find(item => item.fullName.toLowerCase() === task.environment.toLowerCase());
+      if (!task || !repo) return error(409, "This task did not come from a repository added to the project, so OpenMerit does not know where to open a pull request.");
+      const policy = (await account.resolveGuardrails({ projectId: task.projectId, environment: task.environment, agent: task.agent, taskId: task.id })).effective.actionPolicy;
+      if (policy === "instructions_only") return error(409, "This task's guardrails ask for instructions only, so OpenMerit opens no pull request.");
+      if (method === "GET") {
+        const found = await findPullRequest(app, config.github.apiUrl, repo.fullName, row.id);
+        return found.ok ? json(200, { pullRequest: found.value }) : error(502, found.error);
+      }
+      const decision = await account.decision(row.id);
+      if (decision?.decision !== "approved") return error(409, "Switch to the recommended model first: a pull request applies an approved switch.");
+      // Anyone can add a public repository to a project, so the app writes only for a member who could push the change
+      // themselves. A self-hosted server has one person, who configured its GitHub App.
+      if (config.mode === "hosted") {
+        const token = await deps.auth?.githubToken(who.userId).catch(() => null) ?? null;
+        if (!token) return error(403, `Connect GitHub on Account settings: OpenMerit opens a pull request on ${repo.fullName} only for a member who can push to it.`);
+        const allowed = await canPush(token, config.github.apiUrl, repo.fullName);
+        if (!allowed.ok) return error(502, allowed.error);
+        if (!allowed.value) return error(403, `Your GitHub account cannot push to ${repo.fullName}, so OpenMerit opens no pull request there for you. Ask someone who can to open it from this page.`);
+      }
+      const result = (await client.job.get([row.id]).status()).result;
+      if (!result?.pick) return error(409, "This run proposes no change.");
+      const text = pullRequestText({ task: task.name, result, runUrl: `${config.appUrl}/r/${encodeURIComponent(row.id)}/`, decidedBy: decision.name });
+      const opened = await openPullRequest(app, config.github.apiUrl, { repo: repo.fullName, jobId: row.id, ...text, edits: result.edit.edits });
+      return opened.ok ? json(201, { pullRequest: opened.value }) : error(409, opened.error);
+    }
     if ((match = /^\/api\/runs\/([\w-]+)\/share$/.exec(path)) && method === "POST") {
       if (!config.keyEncryptionKey) return error(503, "Share links are not available yet: the app has no key-encryption key.");
       const secret = await account.share(match[1]!);
@@ -593,18 +640,22 @@ export function apiRoutes(deps: AppDeps) {
     }
     if (path === "/api/account" && method === "DELETE") {
       const denied = admin() ?? recent(who); if (denied) return denied;
-      const held = await hold("Delete everything in this account", ["Every task, eval, run, guardrail, endpoint and key. This cannot be undone"], null, "reverify"); if (held) return held;
+      const held = await hold("Delete everything in this account", ["Every task, eval, run, guardrail, endpoint, trace, import and key. This cannot be undone"], null, "reverify"); if (held) return held;
       // First, so a trace database that is down stops the delete before anything is gone.
       if (deps.traces) {
         const traces = await deps.traces();
         await revokeIngestKeys(traces, { accountId: who.accountId });
         await removeImports(traces, { accountId: who.accountId });
+        await traces.store.forget({ accountId: who.accountId });
+        await forgetAccount(traces.database, who.accountId);
       }
       const [tasks, jobs] = await Promise.all([account.tasks(), account.jobs({ limit: 100_000 })]);
       await client.catalogue.getOrCreate(["global"]).unsubscribe({ accountId: who.accountId });
       for (const job of jobs) await client.job.get([job.id]).destroy().catch(() => null);
       for (const task of tasks) await client.task.get([who.accountId, task.id]).destroy().catch(() => null);
       await account.destroy();
+      // Again, for spans a request or sync already under way wrote after the first pass.
+      if (deps.traces) await (await deps.traces()).store.forget({ accountId: who.accountId });
       return json(200, { deleted: true, tasks: tasks.length, jobs: jobs.length });
     }
     return null;

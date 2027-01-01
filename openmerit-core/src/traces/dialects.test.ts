@@ -198,7 +198,7 @@ test("OpenInference's multimodal contents, structured output and settings conver
 
 test("a call a replay cannot send as production did is refused with the reason", () => {
   const object = calls(read("AI SDK 5").spans)[2]!;
-  assert.match(String(replayed(object)), /asked for json output without a recorded schema/, "generateObject records its answer but not its schema");
+  assert.match(String(replayed(object)), /asked for JSON without a recorded schema, and its request does not say JSON/, "generateObject records its answer but not its schema");
   const triage = calls(read("Langfuse").spans)[2]!;
   const { "error.type": _failed, ...succeeded } = triage.attributes;
   assert.equal(typeof replayed({ ...triage, attributes: succeeded }), "string", "a generation with no conversation has nothing to send");

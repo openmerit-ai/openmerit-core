@@ -119,7 +119,7 @@ export const projectView: View<Data> = {
 
     <section aria-labelledby="repos">
       <h2 id="repos">Repositories</h2>
-      <p class="note" style="margin: -2px 0 8px">OpenMerit copies the default branch into a temporary folder, reads it to find the model calls and write each task's spec, and deletes the copy. It never runs your code, pushes, or opens a pull request. It keeps where each model call is, the model it names, and the task specs, which quote the prompts, tool schemas and examples they were written from; not your files.</p>
+      <p class="note" style="margin: -2px 0 8px">OpenMerit copies the default branch into a temporary folder, reads it to find the model calls and write each task's spec, and deletes the copy. It never runs your code or pushes to your branches. When you switch a task to a cheaper model, the OpenMerit GitHub App opens a pull request with that one-line change, if it can write to the repository. It keeps where each model call is, the model it names, and the task specs, which quote the prompts, tool schemas and examples they were written from; not your files.</p>
       ${paid(me) ? "" : html`<div class="card notice warn" role="status" style="margin: 0 0 24px"><p>Reviewing a repository needs an active plan. ${repos.length ? "Your repositories stay listed with their last review. " : ""}<a href="/plan/">Choose a plan</a> to add or review one.</p></div>`}
       ${repos.length ? html`<div class="card">${repos.map((repo) => repoRow(repo, admin))}</div>` : html`<div class="card"><p class="sub">No repositories yet.${admin ? " Add one below." : ""}</p></div>`}
       ${githubPicker(data, admin, paid(me))}
@@ -140,7 +140,7 @@ export const projectView: View<Data> = {
 
     ${admin && project.id !== DEFAULT_PROJECT ? html`<section aria-labelledby="delete">
       <h2 id="delete">Delete Project</h2>
-      <div class="card"><div class="row"><span>Delete ${project.name}<span class="sub">${project.tasks ? `Delete its ${plural(project.tasks, "task")} first, on Your data. ` : ""}Deletes the project's repositories, eval drafts, endpoint keys and guardrails. The organization's plan and spend are kept.</span></span><button class="btn danger" type="button" data-action="deleteProject"${project.tasks ? html` disabled` : ""}>Delete project</button></div></div>
+      <div class="card"><div class="row"><span>Delete ${project.name}<span class="sub">${project.tasks ? `Delete its ${plural(project.tasks, "task")} first, on Your data. ` : ""}Deletes the project's repositories, eval drafts, endpoint keys, guardrails, traces, ingest keys and imports. The organization's plan and spend are kept.</span></span><button class="btn danger" type="button" data-action="deleteProject"${project.tasks ? html` disabled` : ""}>Delete project</button></div></div>
     </section>` : ""}`;
   },
   actions: {
@@ -203,7 +203,7 @@ export const projectView: View<Data> = {
       location.reload();
     },
     async deleteProject(_target, { project }, { api, confirm, go }) {
-      if (!await confirm({ title: `Delete ${project.name}?`, body: "OpenMerit deletes the project's repositories, eval drafts, endpoint keys and guardrails. This cannot be undone.", confirm: "Delete project", danger: true, typeToConfirm: project.name })) return;
+      if (!await confirm({ title: `Delete ${project.name}?`, body: "OpenMerit deletes the project's repositories, eval drafts, endpoint keys, guardrails, traces, ingest keys and imports. This cannot be undone.", confirm: "Delete project", danger: true, typeToConfirm: project.name })) return;
       await api.send("DELETE", `/api/projects/${encodeURIComponent(project.id)}`);
       go(`/?project=${DEFAULT_PROJECT}`);
     },

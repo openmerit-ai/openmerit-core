@@ -201,6 +201,77 @@ function job(spec: Spec, id: string, at: string, outcome: Outcome): JobView {
   };
 }
 
+// The review tagger's runs on its stored production calls: one measured, whose judge a person checked, and one
+// waiting for that check, which shows calibration's blind pairs.
+const REVIEWS = [
+  // Only answers that differ reach the judge, so a person is asked only about those: a real disagreement or a wording one.
+  ["The technician arrived an hour late and never apologised.", "negative", "Negative."],
+  ["The plumber was polite but the leak came back the next day. Would book again.", "mixed", "positive"],
+  ["Your billing team charged us twice and took a week to refund it. The price was fair though.", "mixed", "negative"],
+  ["The installer did fine, nothing special.", "mixed", "neutral"],
+  ["Dana at the front desk went above and beyond on a Sunday night. Five stars.", "positive", "Positive"],
+  ["The repair crew quoted one price and billed another.", "negative", "negative (billing complaint)"],
+  ["The booking app kept rescheduling, three times in one week. Two stars, generous.", "negative", "mixed"],
+  ["Your call centre solved it on the first visit. Mixed feelings honestly.", "mixed", "Mixed"],
+  ["The driver explained everything clearly and cleaned up after.", "positive", "positive."],
+  ["The new thermostat was okay, though the wait on hold was long.", "mixed", "Mixed: fine product, long hold."],
+] as const;
+function productionRuns(runs: Run[], reports: Record<string, Report>, jobs: Record<string, JobView>): void {
+  const measured = "job_20261229_rev0prod1", waiting = "job_20261229_rev0cal02", task = "Review sentiment tagger";
+  const base = Object.values(reports).find((item) => item.status === "picked")!;
+  const exact = { latencyMs: null, costIsEstimate: false, inCatalogue: true, funding: "openmerit" as const };
+  const current = measure("openai/gpt-5-mini", { ...exact, endpoint: "openrouter", endpointModel: "openai/gpt-5-mini", role: "baseline", stage: "baseline", total: 45, passes: 44, costPerCallUsd: 0.000222, note: "Sent again on 45 stored calls, it lost 1 to its own production answers: the noise floor a candidate is held to." });
+  const glm = measure("z-ai/glm-5.3-flash", { ...exact, status: "screened_out", passes: 14, total: 15, costPerCallUsd: 0.000021, note: "Screen: lost 1 of 15 calls to production's answers, against 0 for the current model's rerun." });
+  const pick = measure("deepseek/deepseek-v4-flash-0731", { ...exact, passes: 45, total: 45, costPerCallUsd: 0.0000286, qualified: true, note: "Screen: lost 0 of 15. Confirm: lost 0 of 30, against 1 for the current model's rerun." });
+  reports[measured] = {
+    ...base, jobId: measured, task, createdAt: "2026-12-29T10:58:00Z", status: "picked",
+    pick: { model: pick.model, endpoint: pick.endpoint, endpointModel: pick.endpointModel, passes: 45, total: 45, costPerCallUsd: 0.0000286, savingPerCallUsd: 0.000193, paybackCalls: 1017 },
+    top: [pick], baseline: current, candidates: [glm, pick], agentEval: null, nearMisses: [],
+    edit: { edits: [{ file: "src/sentiment.ts", line: 6, before: "\"openai/gpt-5-mini\"", after: "\"deepseek/deepseek-v4-flash-0731\"" }], instructions: null },
+    basedOn: ["Cases: 50 stored production calls of this task, sent again to each model (pairwise-judge-v1)", "Grader: a judge from another model family than the two it compares, asked which answer is better in both orders, with the current model's own rerun as the bar"],
+    confidence: { level: "high", reasons: [], next: null }, agreement: { agreed: 9, total: 10, falsePass: 0, falseFail: 1 },
+    decision: null, approval: { id: "configure_review_sentiment_tagger", prompt: "Should OpenMerit configure this? Yes / No.", detail: "Review sentiment tagger: gpt-5-mini → deepseek/deepseek-v4-flash-0731 (openrouter)" },
+    cases: { total: 50, fromExamples: 0, written: 0 }, notices: [], fixes: [], spend: { openmeritUsd: 0.2, customerUsd: 0 },
+    production: {
+      method: "pairwise-judge-v1", runs: 50, replayable: 50, refused: 0, multiCall: 0, notes: [],
+      calibration: { source: "this_run", agreement: { agreed: 9, total: 10, falsePass: 0, falseFail: 1 }, missedOnPick: 0, instructions: 0 },
+      trials: [
+        { model: "z-ai/glm-5.3-flash", endpoint: "openrouter", stage: "screen", judge: "anthropic/claude-sonnet-5.5", passed: false, losses: 1, floor: 0, counted: 15, counts: { same: 14, worse: 1 }, verdicts: [{ inputId: "a91f03c2", verdict: "worse", answer: "positive" }] },
+        { model: "deepseek/deepseek-v4-flash-0731", endpoint: "openrouter", stage: "screen", judge: "anthropic/claude-sonnet-5.5", passed: true, losses: 0, floor: 0, counted: 15, counts: { same: 15 }, verdicts: [] },
+        { model: "deepseek/deepseek-v4-flash-0731", endpoint: "openrouter", stage: "confirm", judge: "anthropic/claude-sonnet-5.5", passed: true, losses: 0, floor: 1, counted: 30, counts: { same: 28, better: 2 }, verdicts: [{ inputId: "5c2e7d10", verdict: "better", answer: "mixed" }, { inputId: "e0b4a6f8", verdict: "better", answer: "mixed" }] },
+      ],
+    },
+  };
+  runs.push({ id: measured, taskId: "review-sentiment", kind: "run", status: "done", startedAt: "2026-12-29T10:55:00Z", finishedAt: "2026-12-29T10:58:00Z", askedBy: "claude-code", result: null });
+  // An earlier run that found no cheaper model as good: the current model stays, on a card without eval wording or latency.
+  const kept = "job_20261229_rev0keep0", gemma = measure("google/gemma-4-31b-it", { ...exact, status: "screened_out", passes: 9, total: 15, costPerCallUsd: 0.000018, note: "Screen: lost 6 of 15 calls to production's answers, against 0 for the current model's rerun." });
+  reports[kept] = {
+    ...(({ agreement, ...earlier }) => earlier)(reports[measured]!), jobId: kept, createdAt: "2026-12-29T09:40:00Z", status: "keep_current", pick: null, top: [], candidates: [gemma, { ...glm, passes: 12, note: "Screen: lost 3 of 15 calls to production's answers, against 0 for the current model's rerun." }],
+    baseline: { ...current, total: 15, passes: 15, note: "Sent again on 15 stored calls, it lost 0 to its own production answers: the noise floor a candidate is held to." }, edit: { edits: [], instructions: null },
+    confidence: { level: "medium", reasons: ["A model judged each answer against production's, and no person has yet checked its verdicts on this task's calls."], next: "Grade the pairs of answers a run on this task asks about, so a person checks the judge." },
+    production: {
+      method: "pairwise-judge-v1", runs: 32, replayable: 32, refused: 0, multiCall: 0, notes: [],
+      trials: [
+        { model: "google/gemma-4-31b-it", endpoint: "openrouter", stage: "screen", judge: "anthropic/claude-sonnet-5.5", passed: false, losses: 6, floor: 0, counted: 15, counts: { same: 9, worse: 6 }, verdicts: [] },
+        { model: "z-ai/glm-5.3-flash", endpoint: "openrouter", stage: "screen", judge: "anthropic/claude-sonnet-5.5", passed: false, losses: 3, floor: 0, counted: 15, counts: { same: 12, worse: 3 }, verdicts: [] },
+      ],
+    },
+  };
+  runs.push({ id: kept, taskId: "review-sentiment", kind: "run", status: "done", startedAt: "2026-12-29T09:36:00Z", finishedAt: "2026-12-29T09:40:00Z", askedBy: "claude-code", result: null });
+  jobs[waiting] = {
+    jobId: waiting, taskId: "review-sentiment", task, status: "needs_input", phase: "grading", notices: [], progress: { measured: 0, planned: null }, result: null, error: null, provisional: null, createdAt: "2026-12-29T12:05:00Z", report: null,
+    questions: REVIEWS.map(([review, production, candidate], index) => {
+      const flip = index % 2 === 1, answers = flip ? [candidate, production] : [production, candidate];
+      return {
+        id: `grade_review_sentiment_calibrate_${index + 1}`, kind: "choice", prompt: `${task}, production call ${index + 1} of ${REVIEWS.length}: which answers are right?`,
+        options: [{ value: "both", label: "Both right" }, { value: "only_a", label: "Only A is right" }, { value: "only_b", label: "Only B is right" }, { value: "neither", label: "Both wrong" }, { value: "unsure", label: "Can't tell" }],
+        card: { kind: "trace", caseId: `c${(index * 7919).toString(16).padStart(6, "0")}`, writtenBy: "a recording", task: "Tags a customer review of a home-services company as positive, negative or mixed.", input: `system: You tag customer reviews for a home-services company. Reply with exactly one word: positive, negative or mixed.\n\nuser: Review: ${review}`, checks: [], answers: [{ side: "A", steps: [], output: answers[0]! }, { side: "B", steps: [], output: answers[1]! }] },
+      };
+    }),
+  };
+  runs.push({ id: waiting, taskId: "review-sentiment", kind: "run", status: "needs_input", startedAt: "2026-12-29T12:05:00Z", finishedAt: null, askedBy: "claude-code", result: null });
+}
+
 const environmentGuardrails: Record<string, Guardrails> = {
   [ENV.leads]: { allowedProviders: ["openai", "anthropic", "google", "deepseek", "mistralai", "meta-llama", "moonshotai", "openrouter", "fireworks"], spendCapUsd: 60, customerSpendCapUsd: 40, repeats: 3, minPassRate: 0.9, watch: true, actionPolicy: "open_pr" },
   [ENV.ads]: { allowedProviders: ["openai", "anthropic", "google", "deepseek", "qwen", "x-ai", "meta-llama", "mistralai", "moonshotai", "openrouter"], spendCapUsd: 50, repeats: 2, minPassRate: 0.9, watch: true, actionPolicy: "ask_first" },
@@ -235,6 +306,9 @@ export function tonicUltra(): State {
     const saving = pick ? Math.round(((MODELS[spec.model]?.cost ?? 0) - (MODELS[pick]?.cost ?? 0)) * spec.callsPerMonth) : null;
     tasks.push({ id: spec.id, environment: spec.env, agent: spec.agent ?? null, name: spec.name, currentModel: spec.model, pick, status, watching: (spec.state ?? "watching") === "watching", state: spec.state ?? "watching", idleSince: spec.idleSince ?? null, lastRunAt: latest?.at ?? null, lastJobId: shown?.id ?? null, monthlySavingUsd: saving });
   }
+  productionRuns(runs, reports, jobs);
+  // The production runs are the task's latest: a pick on its stored calls, then a run asking a person to check the judge.
+  Object.assign(tasks.find((item) => item.id === "review-sentiment")!, { pick: "deepseek/deepseek-v4-flash-0731", status: "needs_input", lastRunAt: "2026-12-29T12:05:00Z", lastJobId: "job_20261229_rev0prod1", monthlySavingUsd: 11 });
   runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const ordered = tasks.slice().sort((a, b) => (b.lastRunAt ?? "").localeCompare(a.lastRunAt ?? ""));
   return {

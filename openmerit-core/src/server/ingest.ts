@@ -10,6 +10,7 @@ import { bearer } from "./auth.ts";
 import type { Config } from "./config.ts";
 import { IMPORT_SCHEMA, scheduleImports, type ImportOptions } from "./imports.ts";
 import { ingestKeyHash, newIngestKey } from "./keys.ts";
+import { callsToday, countCalls, LIMITS_SCHEMA, traceLimits, unpaid, untilTomorrow, type TraceLimits } from "./trace-limits.ts";
 import { otlpResponse, readOtlp, storedSpans } from "../traces/otlp.ts";
 import { pglite, postgres, traceStore, type Database, type Rejected, type Scope, type TraceStore } from "../traces/store.ts";
 import type { Feedback } from "../traces/types.ts";
@@ -20,8 +21,9 @@ export type OpenTraces = () => Promise<Traces>;
 
 /**
  * The largest request the endpoint reads, before and after gzip. Reading a protobuf request takes about
- * 19 times its size in memory, so this bounds the work of one request near 150 MB. serve() in app.ts
- * still receives a whole body before any route sees it.
+ * 19 times its size in memory, so this bounds the work of one request near 150 MB. The app's serve()
+ * still receives a whole body before any route sees it; the ingest process drops a body past this size
+ * before answering 413.
  */
 export const MAX_OTLP_BYTES = 8 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,8 +39,10 @@ const KEYS = [
 /**
  * The trace store the configuration names, or null when it names none. A store that already holds
  * traces is opened soon after the server starts, so its imports keep syncing without waiting for a request.
+ * `upkeep: false` is for the ingest process (ingest-server.ts): it only stores what arrives, and leaves
+ * imports and expiry to the app's server.
  */
-export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | "allowPrivateEndpoints">): OpenTraces | null {
+export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | "allowPrivateEndpoints" | "mode" | "appUrl" | "limits">, { upkeep = true } = {}): OpenTraces | null {
   const where = config.traces;
   if (!where) return null;
   // The key is read when it is used: the server sets a self-hosted one after reading the configuration.
@@ -46,8 +50,8 @@ export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | 
     if ("databaseUrl" in where) return postgres(where.databaseUrl);
     mkdirSync(where.directory, { recursive: true, mode: 0o700 });
     return pglite(where.directory);
-  }, { key: () => config.keyEncryptionKey, allowPrivate: config.allowPrivateEndpoints });
-  if ("databaseUrl" in where || existsSync(where.directory)) {
+  }, upkeep ? { key: () => config.keyEncryptionKey, allowPrivate: config.allowPrivateEndpoints, plan: traceLimits(config).plan } : null);
+  if (upkeep && ("databaseUrl" in where || existsSync(where.directory))) {
     setTimeout(() => { traces().catch((error: unknown) => console.error("Opening the trace store failed:", error)); }, 10_000).unref();
   }
   return traces;
@@ -56,17 +60,22 @@ export function tracesFrom(config: Pick<Config, "traces" | "keyEncryptionKey" | 
 /**
  * Opens the store on `open`'s database on first use, adds the ingest keys' and imports' tables, and
  * expires old traces then and daily. With `imports`, it also syncs the imports that are due, then and
- * every few minutes.
+ * every few minutes. With null, it does neither: another process keeps the store.
  */
-export function opener(open: () => Promise<Database>, imports?: ImportOptions): OpenTraces {
+export function opener(open: () => Promise<Database>, imports?: ImportOptions | null): OpenTraces {
   let opening: Promise<Traces> | null = null;
   return () => opening ??= (async () => {
     const database = await open();
     let store: TraceStore;
     try {
       store = await traceStore(database);
-      for (const statement of [...KEYS, ...IMPORT_SCHEMA]) await database.query(statement);
+      // Under the store's lock, as its own tables are: servers and ingest processes may open a new database at once.
+      await database.transaction(async tx => {
+        await tx.query("SELECT pg_advisory_xact_lock(4207131926)");
+        for (const statement of [...KEYS, ...IMPORT_SCHEMA, ...LIMITS_SCHEMA]) await tx.query(statement);
+      });
     } catch (error) { await database.close().catch(() => {}); throw error; }
+    if (imports === null) return { store, database };
     const expire = () => { store.expire().catch((error: unknown) => console.error("Expiring traces failed:", error)); };
     expire();
     setInterval(expire, DAY_MS).unref();
@@ -111,15 +120,22 @@ export async function revokeIngestKeys(traces: Traces, scope: { accountId: strin
 // A database that fails now, such as during a restart, answers 503, which clients retry; any other 5xx they drop.
 const unavailable = (error: unknown) => { console.error("The trace store failed:", error); return text(503, "The trace store is not available. Try again."); };
 
-/** The open store and the project `key` sends to, or the response that refuses the request. */
-async function keyProject(traces: OpenTraces, key: string): Promise<{ open: Traces; scope: Scope } | Response> {
+/**
+ * The open store and the project `key` sends to, or the response that refuses the request: 401 for an
+ * unknown key, 403 for an account without the plan `limits` needs. OTLP clients retry neither.
+ */
+async function keyProject(traces: OpenTraces, key: string, limits: TraceLimits): Promise<{ open: Traces; scope: Scope } | Response> {
   let open: Traces;
   try { open = await traces(); }
   catch (error) { console.error("Opening the trace store failed:", error); return text(503, "The trace store is not available. Try again."); }
-  let owner: { account_id: string; project_id: string } | undefined;
-  try { [owner] = await open.database.query<{ account_id: string; project_id: string }>("SELECT account_id, project_id FROM openmerit.ingest_keys WHERE hash = $1", [ingestKeyHash(key)]); }
+  let owner: { account_id: string; project_id: string; paid: boolean } | undefined;
+  try {
+    [owner] = await open.database.query<{ account_id: string; project_id: string; paid: boolean }>(`SELECT k.account_id, k.project_id, coalesce(p.until > now(), false) AS paid
+      FROM openmerit.ingest_keys k LEFT JOIN openmerit.paid_accounts p ON p.account_id = k.account_id WHERE k.hash = $1`, [ingestKeyHash(key)]);
+  }
   catch (error) { return unavailable(error); }
   if (!owner) return text(401, "This is not an ingest key of any project, or it was revoked.");
+  if (limits.plan && !owner.paid) return text(403, unpaid(limits.plan));
   return { open, scope: { accountId: owner.account_id, projectId: owner.project_id } };
 }
 
@@ -130,10 +146,11 @@ const PROTOBUF = new Set(["application/x-protobuf", "application/protobuf"]);
  * An OTLP/HTTP trace export, as https://opentelemetry.io/docs/specs/otlp/#otlphttp defines it: protobuf
  * or JSON, plain or gzipped, with the project's ingest key as `Authorization: Bearer <key>`. Model calls
  * and tool executions are stored; spans the store refuses come back as a partial success. Refusals of
- * the request itself use the statuses OTLP clients do not retry (400, 401, 413, 415); 503, when the
- * store cannot be opened, they retry.
+ * the request itself use the statuses OTLP clients do not retry (400, 401, 403, 413, 415); 503, when the
+ * store cannot be opened, they retry. Past the account's daily cap the answer is 429 with the seconds until
+ * midnight UTC, longer than exporters wait to retry, so they drop those spans.
  */
-export async function handleOtlp(request: Request, traces: OpenTraces | null): Promise<Response> {
+export async function handleOtlp(request: Request, traces: OpenTraces | null, limits: TraceLimits): Promise<Response> {
   if (request.method !== "POST") return text(405, "Send OTLP trace exports with POST.", { allow: "POST" });
   if (!traces) return text(503, "This server keeps no traces: set OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.");
   const key = bearer(request);
@@ -143,9 +160,15 @@ export async function handleOtlp(request: Request, traces: OpenTraces | null): P
   const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
   if (encoding !== "identity" && encoding !== "gzip") return text(415, "OTLP trace exports are sent plain or gzipped.");
 
-  const found = await keyProject(traces, key);
+  const found = await keyProject(traces, key, limits);
   if (found instanceof Response) return found;
   const { open, scope } = found;
+  // The cap is checked before the body is read; a request that crosses it is still stored whole.
+  try {
+    if (await callsToday(open.database, scope.accountId) >= limits.callsPerDay) {
+      return text(429, `This account sent ${limits.callsPerDay.toLocaleString("en-US")} calls today, its daily limit. Sending resumes at midnight UTC.`, { "retry-after": String(untilTomorrow()) });
+    }
+  } catch (error) { return unavailable(error); }
 
   const tooLarge = () => text(413, `An OTLP request may hold at most ${MAX_OTLP_BYTES / 1024 / 1024} MB of spans; send smaller batches, such as with OTEL_BSP_MAX_EXPORT_BATCH_SIZE.`);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_OTLP_BYTES) return tooLarge();
@@ -163,7 +186,10 @@ export async function handleOtlp(request: Request, traces: OpenTraces | null): P
   catch (error) { return text(400, `The body is not an OTLP trace export: ${error instanceof Error ? error.message : String(error)}`); }
 
   let rejected;
-  try { ({ rejected } = await open.store.write(scope, spans)); }
+  try {
+    ({ rejected } = await open.store.write(scope, spans));
+    await countCalls(open.database, scope.accountId, spans.length - rejected.length);
+  }
   catch (error) { return unavailable(error); }
   const shown = rejected.slice(0, 10).map(item => `${item.id}: ${item.reason}`).join(" ");
   const answer = otlpResponse(PROTOBUF.has(type), rejected.length, rejected.length > 10 ? `${shown} And ${rejected.length - 10} more.` : shown);
@@ -197,7 +223,7 @@ const APP_KINDS = new Set(["explicit", "implicit"]);
  * a resend replace the first instead of adding to it, and defaults to a new one; `time` defaults to now.
  * Feedback the store refuses is listed with the reason, and the rest is stored.
  */
-export async function handleFeedback(request: Request, traces: OpenTraces | null): Promise<Response> {
+export async function handleFeedback(request: Request, traces: OpenTraces | null, limits: TraceLimits): Promise<Response> {
   if (request.method !== "POST") return text(405, "Send feedback with POST.", { allow: "POST" });
   if (!traces) return text(503, "This server keeps no traces: set OPENMERIT_CAPTURE_DATABASE_URL to a Postgres database.");
   const key = bearer(request);
@@ -206,7 +232,7 @@ export async function handleFeedback(request: Request, traces: OpenTraces | null
   const tooLarge = () => text(413, `A feedback request may hold at most ${MAX_FEEDBACK_BYTES / 1024 / 1024} MB.`);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_FEEDBACK_BYTES) return tooLarge();
   // The key is checked before the body is read, so only a project's application can make the server read one.
-  const found = await keyProject(traces, key);
+  const found = await keyProject(traces, key, limits);
   if (found instanceof Response) return found;
   const raw = await bounded(request, MAX_FEEDBACK_BYTES);
   if (raw === null) return tooLarge();

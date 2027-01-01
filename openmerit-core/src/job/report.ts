@@ -7,6 +7,7 @@ import { agreementLine, type Agreement, type Comparison } from "../eval/loop.ts"
 import { agentBundle } from "../connectors/agent-bundle.ts";
 import { OPENROUTER, type Option, type Provisional } from "./pool.ts";
 import type { TaskBundle } from "../ranking/index.ts";
+import type { ProductionSummary } from "./production.ts";
 
 export interface MeasuredModel {
   model: string;
@@ -95,6 +96,8 @@ export interface JobResult {
   agreement?: Agreement;
   /** Try this model's before and after: the current model's answers next to the suggestion's (or the last model tried), with their grades. */
   comparison?: Comparison;
+  /** A run on the task's stored production calls instead of an eval: what it read, each candidate's rounds and the verdicts a person may want to read. Absent from a run on an eval. */
+  production?: ProductionSummary;
 }
 
 /** How far a verdict can be trusted: `reasons` are what limits it, worst first; `next` is the step that would raise it most. */
@@ -189,6 +192,12 @@ export function reasonFor(result: JobResult, current: string | null): string {
   // Without a measured baseline the caller may not know the model's ID.
   const named = current ? `\`${current}\`` : "the current model", Named = named[0]!.toUpperCase() + named.slice(1);
   const pick = result.pick;
+  const production = result.production;
+  if (production && (pick || result.status === "keep_current")) {
+    if (pick) return `Switch from ${named} to \`${pick.model}\` on ${pick.endpoint}: sent ${pick.total} of your stored production calls, it lost ${pick.total - pick.passes} to production's answers, no more than ${named} lost when sent them again, at ${usd(pick.costPerCallUsd)} a call${pick.savingPerCallUsd !== null ? pick.savingPerCallUsd < 0 ? `, ${usd(-pick.savingPerCallUsd)} more than now` : `, ${usd(pick.savingPerCallUsd)} less than now` : ""}.${paybackLine(result) ? ` ${paybackLine(result)}` : ""}`;
+    const tried = result.candidates.filter(item => item.status !== "unavailable").length;
+    return `Keep ${named}: none of the ${tried} cheaper model${tried === 1 ? "" : "s"} OpenMerit tried on your stored production calls lost as few of them to production's answers as ${named} did when sent them again; each model's note says how many.`;
+  }
   if (pick) return `Switch from ${named} to \`${pick.model}\` on ${pick.endpoint}: it passed ${rate(pick.passes, pick.total)} of the cases at ${usd(pick.costPerCallUsd)} a call${pick.savingPerCallUsd !== null ? pick.savingPerCallUsd < 0 ? `, ${usd(-pick.savingPerCallUsd)} more than now` : `, ${usd(pick.savingPerCallUsd)} less than now` : ""}.${paybackLine(result) ? ` ${paybackLine(result)}` : ""}${result.grading?.summary ? ` ${result.grading.summary}` : ""}`;
   if (result.status === "keep_current") {
     if (result.grading?.bar === "criteria" && result.grading.summary) {
@@ -240,7 +249,10 @@ export function renderMarkdown(input: { jobId: string; bundle: TaskBundle; resul
     lines.push(`| \`${item.model}\`${item.inCatalogue ? "" : " (measured only)"} | ${item.endpoint} | ${item.funding === "openmerit" ? "OpenMerit" : "you"} | ${item.stage} | ${item.status === "unavailable" ? "unavailable" : rate(item.passes, item.total)} | ${usd(item.costPerCallUsd)}${item.costIsEstimate ? " (estimate)" : ""} | ${item.latencyMs === null ? "–" : `${item.latencyMs} ms`} | ${item.role === "baseline" ? "current" : item.qualified ? "yes" : "no"} |`);
   }
   if (result.kind === "try") lines.push("", `Tried ${result.candidates.length} cheaper model${result.candidates.length === 1 ? "" : "s"} in turn, once each on all ${result.cases.total} cases (${result.cases.fromExamples} from your examples, ${result.cases.written} written), instead of searching every model.`);
-  else lines.push("", `Searched ${result.search.pool} ranked models${result.search.unplaced ? ` and ${result.search.unplaced} placed by measurement only` : ""} on ${result.search.samples.length} sample cases, then finalists and challengers on all ${result.cases.total} cases (${result.cases.fromExamples} from your examples, ${result.cases.written} written).`);
+  else if (result.production) {
+    const tried = new Set(result.production.trials.map(trial => `${trial.endpoint}/${trial.model}`)).size;
+    lines.push("", `Tried ${tried} of the ${result.search.pool + result.search.unplaced} models in the pool on ${result.production.replayable} of the task's stored production calls (${result.production.method}), each answer compared with production's by a judge.`);
+  } else lines.push("", `Searched ${result.search.pool} ranked models${result.search.unplaced ? ` and ${result.search.unplaced} placed by measurement only` : ""} on ${result.search.samples.length} sample cases, then finalists and challengers on all ${result.cases.total} cases (${result.cases.fromExamples} from your examples, ${result.cases.written} written).`);
   const misses = nearMissLine(result);
   if (misses) lines.push("", misses);
   if (result.search.shortfall) lines.push("", result.search.shortfall);

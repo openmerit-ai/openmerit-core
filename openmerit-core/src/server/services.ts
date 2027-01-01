@@ -3,6 +3,7 @@
 import { loadCatalogue, type AgentRun, type Catalogue } from "./engine.ts";
 import type { Billing } from "./billing.ts";
 import type { Config } from "./config.ts";
+import type { Traces } from "./ingest.ts";
 
 export interface Services {
   config: Config;
@@ -19,6 +20,8 @@ export interface Services {
    * cases yet; the job calls this through the engine's `checkAgent` rule.
    */
   agentEval: (input: { accountId: string; environment: string; agent: string }) => ((assignment: ReadonlyMap<string, { model: string; endpoint: string }>) => Promise<AgentRun>) | null;
+  /** The trace store, whose stored production calls a job measures models on: null when the server keeps no traces, and resolves null while the store was never created. */
+  traces: (() => Promise<Traces | null>) | null;
   /** A user's GitHub token from their GitHub sign-in (Auth.githubToken); null without one or without sign-in. */
   githubToken: (userId: string) => Promise<string | null>;
 }

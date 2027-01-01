@@ -166,6 +166,17 @@ export interface JobResult {
   // Try this model's before and after: one row per case, the current model's answer next to the suggestion's (or the last
   // model tried), each with the judge's grade and reason and the person's grade when they graded it.
   comparison?: { current: string; candidate: string; rows: { caseId: string; kind: string; input: string; current: ComparedAnswer; candidate: ComparedAnswer }[] };
+  // A run on the task's stored production calls instead of an eval (openmerit-core/src/job/production.ts): the calls read, each
+  // candidate's rounds against the current model's rerun, the calls the judge did not find the same with the candidate's answer,
+  // and a person's check of the judge. Absent from a run on an eval.
+  production?: Production;
+}
+export type ProductionVerdict = "same" | "better" | "worse" | "contested" | "unjudged" | "failed";
+export interface Production {
+  method: string; runs: number; replayable: number; refused: number; multiCall: number;
+  trials: { model: string; endpoint: string; stage: "screen" | "confirm"; judge: string; passed: boolean; losses: number; floor: number; counted: number; counts: Partial<Record<ProductionVerdict, number>>; verdicts: { inputId: string; verdict: ProductionVerdict; reason?: string; answer?: string }[] }[];
+  notes: string[];
+  calibration?: { source: "this_run" | "kept"; agreement: { agreed: number; total: number; falsePass: number; falseFail: number }; missedOnPick: number; instructions: number };
 }
 export interface ComparedAnswer { output: string; pass: boolean; reason?: string; graded?: "good" | "bad" }
 
@@ -174,7 +185,12 @@ export interface ComparedAnswer { output: string; pass: boolean; reason?: string
 export interface Decision { jobId: string; taskId: string; decision: "approved" | "declined"; change: string; by: string; name: string | null; email: string | null; at: string }
 
 // GET /api/runs/:id: the saved report once the job has one, with the user's decision on its change.
-export interface Report extends JobResult { jobId: string; task: string; createdAt: string; decision?: Decision | null }
+export interface Report extends JobResult { jobId: string; task: string; createdAt: string; decision?: Decision | null; pullRequest?: PullRequestState }
+
+// GET or POST /api/runs/:id/pull-request: the pull request the OpenMerit GitHub App opened for an approved switch.
+export interface PullRequest { number: number; url: string; state: "open" | "closed" | "merged"; branch: string }
+// What the run page knows: the pull request (null when none is open yet) or why GitHub could not say.
+export type PullRequestState = { pr: PullRequest | null; error: string | null };
 
 // A job's question. In Try this model's grading (phase "grading") each is one case's pair of answers, the current model's
 // and a cheaper model's as A and B in a random order, without the models or the eval's own grades: card lays out the task,
@@ -263,6 +279,8 @@ export interface Repo {
 
 export type EndpointKind = "openrouter" | "openai-compatible" | "anthropic";
 export interface Endpoint { id: string; kind: EndpointKind; baseUrl: string; allowedModels: string[] | "all"; keyLast4: string; verifiedAt: string | null; builtIn: boolean }
+// A project ingest key, which an application's OpenTelemetry exporter sends traces with. POST /api/ingest-keys also returns the key itself, once.
+export interface IngestKey { id: string; name: string; last4: string; createdBy: string; createdAt: string }
 
 export interface GuardrailsAt {
   level: Level;
