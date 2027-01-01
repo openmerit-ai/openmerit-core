@@ -29,9 +29,14 @@ const SECRETS = ["CLERK_SECRET_KEY", "OPENROUTER_API_KEY", "STRIPE_SECRET_KEY", 
 /**
  * Production pays for models with its own OpenRouter key, so orbs' tests and scripts on the
  * project's OPENROUTER_API_KEY never spend production's limit. It is never copied from
- * OPENROUTER_API_KEY.
+ * OPENROUTER_API_KEY. Orbs' STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET belong to Stripe's test mode, so
+ * production's live ones come only from their own variables too.
  */
-const SOURCE: Record<string, string> = { OPENROUTER_API_KEY: "OPENROUTER_API_KEY_PRODUCTION" };
+const SOURCE: Record<string, string> = {
+  OPENROUTER_API_KEY: "OPENROUTER_API_KEY_PRODUCTION",
+  STRIPE_SECRET_KEY: "STRIPE_SECRET_KEY_PRODUCTION",
+  STRIPE_WEBHOOK_SECRET: "STRIPE_WEBHOOK_SECRET_PRODUCTION",
+};
 const source = (name: string): string => SOURCE[name] ?? name;
 /** Plain pool variables, from this environment when set. */
 const SETTINGS = ["CLERK_PUBLISHABLE_KEY", "STRIPE_PRICE_ID", "STRIPE_METER_EVENT", "OPENMERIT_PUBLIC_URL", "OPENMERIT_APP_URL", "OPENMERIT_CASE_WRITER_MODEL", "OPENMERIT_JUDGE_MODEL", "OPENMERIT_SECOND_JUDGE_MODEL"];
@@ -146,6 +151,8 @@ async function secrets(): Promise<void> {
   const present = SECRETS.filter(name => process.env[source(name)]);
   const missing = SECRETS.filter(name => !process.env[source(name)]).map(source);
   if (!present.length) fail(`None of ${SECRETS.map(source).join(", ")} is set in this environment.`);
+  const stripeKey = process.env[source("STRIPE_SECRET_KEY")] ?? "";
+  if (/^(sk|rk)_test_/.test(stripeKey)) fail(`${source("STRIPE_SECRET_KEY")} is a Stripe test key; production needs its live key. Nothing was set.`);
   if (missing.length) console.log(`Not set in this environment, so left as they are on the cluster: ${missing.join(", ")}.`);
   if (!flag("--yes")) await confirm(`Set ${present.length} secrets on ${CLUSTER}?`);
   for (const name of present) {
